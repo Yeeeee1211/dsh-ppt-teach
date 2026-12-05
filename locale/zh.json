@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-ppt",
+    "description": "在新建会话中选「PPT 模式」。提交教学资料后确认制作简报，逐张审核 SVG，再逐页圈画、添加备注并生成离线 HTML 课件。看图改稿需用支持图片输入的模型。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-ppt",
+    "description": "Choose PPT mode in a new conversation. Add teaching materials, confirm the brief, review SVG assets, and mark up slides. Download an offline HTML deck when every slide is approved. Image review needs a model that accepts images.",
+    "detail": "docs/DETAIL.md"
+  }
+}
