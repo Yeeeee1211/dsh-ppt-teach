@@ -153,7 +153,9 @@ dsh-ppt/
 
 一套课件在会话工作区下生成独立目录 `PPT-课件-<短编号>/`，里面有 `Agent.md`（全局规则）、`project.json`（审核状态）、`decks/`（课件 JSON 与 HTML）、`assets/`（已通过的 SVG）、`sketches/`（草图与批注）、`source/`（代码页源码）、`tests/`（复现用截图与脚本）。
 
+## 贡献
 
+可以通过代码和 issue 贡献本项目。
 
 ## 许可证
 
