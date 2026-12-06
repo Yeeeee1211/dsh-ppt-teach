@@ -1,6 +1,7 @@
 import { isRecord, PptError, requireThat } from './store.js';
 import { LAYOUTS, THEMES } from './deck.js';
 import { CODE_PARTS } from './html-slide.js';
+import { admitSubagent, roleOf } from './research.js';
 
 const MAX_OUTPUT = 8192;
 const str = description => ({ type: 'string', description });
@@ -81,7 +82,7 @@ function resultContent(_args, value) {
   ];
 }
 
-export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials) {
+export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials, research) {
   const duringSkillSearch = agent => agent === rootFor(agent) && Boolean(skillSearch?.phase(agent.session));
   const definitions = [
     ['ppt_workflow_status', '查看课件阶段、参考资料、素材审核进度、课件编号和本轮审阅意见。',
@@ -171,6 +172,22 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
       object({ deckId: deckKey, format: choice(['html'], '课件格式'),
         checkedPageIds: list(slideKey, '批量修改未通过页时，列出已经检查且无需改动的页面。已保存修改的页无需列入。') }, ['deckId']),
       project.renderDraft],
+    ['ppt_research_fetch', '把一张公开图片、一个 HTML 网页或一份 PDF 保存到本次搜索目录，供主 Agent 参考。',
+      object({ url: str('公开网站上的图片、网页或 PDF 链接') }, ['url']),
+      (p, args, exec) => research.fetchFile(p, args, exec)],
+    ['ppt_research_report', '保存本次联网搜索的报告。',
+      object({
+        cases: list(object({
+          kind: choice(['courseware', 'design'], 'courseware 为同主题课件、教案或教学设计，design 为视觉设计参考'),
+          title: str('案例标题'),
+          url: str('来源链接'),
+          takeaway: str('可借鉴的具体内容，最多 600 字'),
+          localFiles: list(str('ppt_research_fetch 返回的 name'), '与这个案例有关的已保存文件'),
+        }, ['kind', 'title', 'url', 'takeaway']), '1 至 12 个案例'),
+        takeaways: list(str('一条总体借鉴要点'), '最多 10 条'),
+        notes: str('补充说明，例如没有找到的内容'),
+      }, ['cases']),
+      (p, args, exec) => research.writeReport(p, args, exec)],
   ];
   function register([name, description, parameters, handle], available) {
     ctx.effect(() => ctx.tools.register({
@@ -198,10 +215,23 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
   const pptWorkflow = root => !extraction?.phase(root.session);
   // A skill search reads outside text, so that turn only sees read-only and search tools.
   const searchTools = new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_skill_find', 'ppt_skill_source', 'ppt_skill_propose']);
+  // Named PPT sub-agents see only their part of the workflow. Other sub-agents keep the full set.
+  const roleTools = {
+    research: new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_research_fetch', 'ppt_research_report']),
+    fix: new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_deck_get', 'ppt_deck_edit',
+      'ppt_sketch_read', 'ppt_asset_get', 'ppt_material_list', 'ppt_material_read']),
+  };
+  const researchOnly = new Set(['ppt_research_fetch', 'ppt_research_report']);
+  // A role's tools do not depend on the root's side tasks, such as a skill search turn.
+  const available = (name, agent, root, general) => {
+    const role = agent === root ? undefined : research?.roleOf(agent);
+    if (role) return pptWorkflow(root) && roleTools[role].has(name);
+    return !researchOnly.has(name) && general();
+  };
   for (const [name, description, parameters, handle, visible] of definitions) {
     register([name, description, parameters, (root, args, exec) => handle(project.load(root.session), args, exec)],
-      (agent, root) => pptWorkflow(root) && (searchTools.has(name) || !skillSearch?.phase(root.session))
-        && (!visible || visible(agent)));
+      (agent, root) => available(name, agent, root, () => pptWorkflow(root)
+        && (searchTools.has(name) || !skillSearch?.phase(root.session)) && (!visible || visible(agent))));
   }
   if (materials) {
     for (const definition of materials.extract) {
@@ -209,9 +239,25 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
     }
     for (const definition of materials.reuse) {
       const needsRoot = definition[0] === 'ppt_material_recommend';
-      register(definition, (agent, root) => pptWorkflow(root) && !skillSearch?.phase(root.session) && (!needsRoot || agent === root));
+      register(definition, (agent, root) => available(definition[0], agent, root, () => pptWorkflow(root)
+        && !skillSearch?.phase(root.session) && (!needsRoot || agent === root)));
     }
   }
+}
+
+// Only the root starts the named search and fix sub-agents, one of each at a time.
+export function guardSubagents(ctx, project, rootFor, isPptRoot) {
+  ctx.effect(() => ctx.tools.guard(call => {
+    if (call.name !== 'subagent' && call.name !== 'subagent_fork') return;
+    const role = roleOf(call.arguments?.name);
+    if (!role) return;
+    const root = rootFor(call.agent);
+    if (!isPptRoot(root)) return;
+    if (call.name === 'subagent_fork') return '搜索和修改子 Agent 需要独立上下文，请用 subagent 工具启动。';
+    if (call.agent !== root) return '只有主 Agent 可以启动 PPT 搜索或修改子 Agent。';
+    const current = project.load(root.session, { initialize: false });
+    return admitSubagent(current.state, project.stage(current), role);
+  }));
 }
 
 // One blocking question at a time. The native question renderer handles the reply.

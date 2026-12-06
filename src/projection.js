@@ -24,7 +24,7 @@ const numberSchema = {
 
 export const pptProjection = {
   key: 'dsh-ppt',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: schema,
   init: (_header, start) => ({ active: false, start, revision: 0, materials: [], userTexts: [], teamChoice: null }),
   apply(state, event) {
@@ -55,6 +55,8 @@ export const pptProjection = {
       };
     }
     if (event.type === 'team/mode') return { ...state, teamChoice: event.data.enabled };
+    // A finished search or fix sub-agent changes what the panel shows.
+    if (event.type === 'user/message' && event.data.source?.kind === 'subagent-settled') return { ...state, revision: event.seq + 1 };
     if (['tool/result', 'command/done', 'turn/end'].includes(event.type)) return { ...state, revision: event.seq + 1 };
     return state;
   },
