@@ -5,6 +5,7 @@ import { CODE_PARTS, MAX_CODE_BYTES, renderSlideDocument } from './html-slide.js
 import { sanitizeSvg, validateAssetName } from './svg.js';
 import { sketchSummary, sketchSvg, validateSketch } from './sketch.js';
 import { createSkillLibrary, mainSkill, readSkill, skillCatalog, skillEnabled, skillOwner, skillSummary } from './skills.js';
+import { nextFixName, normalizeSubagentState, researchStatus, researchView, subagentDraftState } from './research.js';
 import { createProjectLocator } from './workspace.js';
 
 const STATE_BYTES = 4 * 1024 * 1024;
@@ -41,7 +42,7 @@ function draftState(sessionId) {
     version: 1, sessionId, revision: 0, materialsReady: false, references: [],
     brief: null, assets: [], sketches: [], deckId: null, publishedRevision: null,
     approvals: {}, round: null, ruleChange: null, finalRevision: null, teamInitialized: false,
-    disabledSkills: [], enabledSkills: [], boardRequest: null,
+    disabledSkills: [], enabledSkills: [], boardRequest: null, ...subagentDraftState(),
   };
 }
 
@@ -74,6 +75,7 @@ export function createProjects(config, stateOfSession) {
     const files = (...parts) => [folder, ...parts];
     const state = store.readJson(files('project.json'), STATE_BYTES) ?? draftState(session.id);
     requireThat(state.version === 1 && state.sessionId === session.id, 'BAD_PROJECT', '课件项目记录无法读取。');
+    normalizeSubagentState(state);
     const rulesFile = files('Agent.md');
     const storedRules = store.readText(rulesFile, RULES_BYTES);
     if (storedRules === undefined && initialize) store.write(rulesFile, INITIAL_RULES);
@@ -180,6 +182,7 @@ export function createProjects(config, stateOfSession) {
       skills: skillCatalog(state, skillLibrary.list()),
       assets: state.assets.map(asset => ({ ...asset })),
       boardRequest: state.boardRequest ?? null,
+      research: researchView(state),
       deck: deck && {
         id: deck.deckId, title: deck.title, revision: deck.revision,
         published: state.publishedRevision === deck.revision,
@@ -208,6 +211,7 @@ export function createProjects(config, stateOfSession) {
         return readSkill(request.id);
       }
       case 'asset': return { svg: readAsset(project, request.id, true) };
+      case 'research': return researchView(project.state);
       case 'slide': {
         const { deck, state } = project;
         ensureReady(deck && state.publishedRevision !== null, '课件审阅稿还在制作。');
@@ -257,6 +261,11 @@ export function createProjects(config, stateOfSession) {
         state[settings] = [...ids];
         break;
       }
+      case 'research-setting':
+        requireThat(typeof request.enabled === 'boolean', 'BAD_ACTION', '搜索子 Agent 开关选项无效。');
+        if (request.enabled === state.research.enabled) return { stage: phase(state, deck) };
+        state.research.enabled = request.enabled;
+        break;
       case 'materials-ready':
         if (state.materialsReady) return { stage: phase(state, deck) };
         ensureReady(receivedMaterials(project).length > 0, '请先提交至少一份教学资料，或发一段具体的教学要点。');
@@ -697,6 +706,7 @@ export function createProjects(config, stateOfSession) {
       rulesPath: project.store.path(...project.files('Agent.md')),
       ruleChange: state.ruleChange, reviewRound: state.round && round, boardRequest: state.boardRequest ?? null,
       recentSketches: state.sketches.slice(-8).map(({ id, pageId, summary }) => ({ id, pageId, summary })),
+      research: researchStatus(state), nextFixName: nextFixName(state),
     };
   }
 

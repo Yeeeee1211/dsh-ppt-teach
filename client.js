@@ -171,7 +171,17 @@ window.__ModuleLoader__.load({
         "viewFailed": "读取课件失败。",
         "sessionBoard": "会话草图",
         "showDraft": "有未提交的意见",
-        "doneSlides": "{done}/{total} 页已通过"
+        "doneSlides": "{done}/{total} 页已通过",
+        "researchToggle": "启动搜索子Agent",
+        "researchToggleHint": "资料齐后派一个子 Agent 联网查找同主题课件和设计参考。课题和关键词会发给搜索服务。",
+        "researchSearching": "联网搜索中…",
+        "researchFound": "联网搜索找到 {n} 个案例",
+        "researchPartial": "联网搜索未完整结束，已保存 {n} 个案例",
+        "researchEmpty": "这次联网搜索没有找到可用案例",
+        "researchInterrupted": "联网搜索已中断",
+        "researchNoDownload": "当前网络使用代理，只保存了文字要点",
+        "researchOpen": "查看报告",
+        "researchClose": "收起报告"
       },
       "en": {
         "materials": "Materials",
@@ -338,7 +348,17 @@ window.__ModuleLoader__.load({
         "viewFailed": "Could not load the project.",
         "sessionBoard": "Conversation sketch",
         "showDraft": "Unsubmitted feedback",
-        "doneSlides": "{done}/{total} slides approved"
+        "doneSlides": "{done}/{total} slides approved",
+        "researchToggle": "Research sub-agent",
+        "researchToggleHint": "After materials are ready, a sub-agent searches the web for lessons on the same topic and design references. The topic and keywords are sent to the search service.",
+        "researchSearching": "Searching the web…",
+        "researchFound": "Web search found {n} cases",
+        "researchPartial": "Web search ended early with {n} saved cases",
+        "researchEmpty": "Web search found no usable cases",
+        "researchInterrupted": "Web search was interrupted",
+        "researchNoDownload": "A network proxy is set, so only text notes were saved",
+        "researchOpen": "View report",
+        "researchClose": "Hide report"
       }
     };
 
@@ -566,6 +586,7 @@ window.__ModuleLoader__.load({
       exitFullscreen: 'M4 9h5V4 M20 9h-5V4 M15 20v-5h5 M9 20v-5H4',
       download: 'M12 3v12 M8 11l4 4 4-4 M4 16v4h16v-4',
       copy: 'M9 9h11v11H9z M15 5H5v10',
+      search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z M20 20l-4.2-4.2',
     };
 
     function icon(name) {
@@ -1297,6 +1318,30 @@ window.__ModuleLoader__.load({
               () => perform(() => submit('unapproved')), { primary: true, disabled: blocked }))));
     }
 
+    function ResearchCard({ t, research, read }) {
+      const run = research?.runs.at(-1);
+      const [open, setOpen] = useState(false);
+      const report = useView(read, 'research-report', run?.id, run?.cases, open && Boolean(run?.reportPath));
+      if (!run) return null;
+      const text = run.status === 'running' ? t('researchSearching')
+        : run.reportPath ? label(t, run.status === 'done' ? 'researchFound' : 'researchPartial', { n: run.cases })
+          : t(run.status === 'interrupted' ? 'researchInterrupted' : 'researchEmpty');
+      return h('div', { className: 'dppt-research', 'data-status': run.status },
+        h('div', { className: 'dppt-row' },
+          icon('search'),
+          h('span', { role: 'status' }, text),
+          run.noDownload && h('span', { className: 'dppt-muted' }, t('researchNoDownload')),
+          run.reportPath && button(t(open ? 'researchClose' : 'researchOpen'), () => setOpen(value => !value),
+            { className: 'dppt-quiet', 'aria-expanded': open })),
+        open && run.reportPath && (report.value
+          ? h(React.Fragment, null,
+            h('pre', { className: 'dppt-material-prompt dppt-research-report' }, report.value.markdown),
+            h('code', { className: 'dppt-research-path' }, report.value.path))
+          : h('div', { className: 'dppt-row' },
+            h('span', { className: 'dppt-muted', role: 'status' }, t(report.error ? 'viewFailed' : 'loading')),
+            report.error && button(t('retry'), report.retry))));
+    }
+
     function Panel({ t, sessionId, useProjection, useInput, inputActions, readView, runCommand }) {
       const revision = useProjection('dsh-ppt');
       const canWake = useInput(emptyDraft);
@@ -1345,6 +1390,13 @@ window.__ModuleLoader__.load({
         }, 100);
         return () => { clearTimeout(timer); controller.abort(); };
       }, [read, revision, resync]);
+      // The project file changes when a search finishes, which can come before the next Session event.
+      const searching = data?.research?.runs.at(-1)?.status === 'running';
+      useEffect(() => {
+        if (!searching) return;
+        const timer = setInterval(() => setResync(value => value + 1), 5000);
+        return () => clearInterval(timer);
+      }, [searching]);
       useEffect(() => {
         try { localStorage.setItem('dsh-ppt:v1:' + sessionId, JSON.stringify({ ...local, pendingText })); }
         catch { setError(t('draftStorage')); }
@@ -1520,6 +1572,7 @@ window.__ModuleLoader__.load({
               tabButtons.current[tab]?.focus();
               setTab(null);
             }, { glyph: 'collapse', 'aria-controls': panelId }))),
+        h(ResearchCard, { t, research: data?.research, read }),
         (error || viewError || fullscreenError || notice || pendingText) && h('div', { className: 'dppt-feedback' },
           (error || viewError) && h('div', { className: 'dppt-error', role: 'alert' },
             error || viewError, viewError && button(t('retry'), () => setResync(value => value + 1))),
@@ -1655,6 +1708,12 @@ window.__ModuleLoader__.load({
       .dppt .dppt-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
       .dppt .dppt-error, .dppt .dppt-editor-error { color: var(--dsw-alias-state-error-primary); }
       .dppt .dppt-board-request { border-inline-start: 2px solid var(--dppt-accent); padding-inline-start: 8px; white-space: pre-wrap; }
+      .dppt .dppt-research { padding: 0 9px 5px; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+      .dppt .dppt-research .dppt-icon { width: 13px; height: 13px; }
+      .dppt .dppt-research[data-status="done"] .dppt-icon { color: var(--dppt-success); }
+      .dppt .dppt-research .dppt-quiet { min-height: 22px; padding-block: 1px; color: var(--dppt-selected-ink); }
+      .dppt .dppt-research-report { margin: 5px 0 3px; white-space: pre-wrap; font: inherit; color: var(--dsw-alias-label-primary); }
+      .dppt .dppt-research-path { display: block; font-size: 10px; }
 
       .dppt .dppt-panel {
         max-height: var(--dppt-panel-height);
@@ -1918,6 +1977,60 @@ window.__ModuleLoader__.load({
       }
     `;
 
+    const TOGGLE_STYLES = `
+      .dppt-research-toggle {
+        display: inline-flex; align-items: center; gap: 4px; max-width: 160px; height: 28px; padding: 0 8px;
+        border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary);
+        font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+      }
+      .dppt-research-toggle:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+      .dppt-research-toggle[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary-new-colorprimary-new-color) 12%, transparent);
+        color: color-mix(in srgb, var(--dsw-alias-brand-primary-new-colorprimary-new-color) 76%, var(--dsw-alias-label-primary));
+      }
+      .dppt-research-toggle:disabled { opacity: .5; cursor: default; }
+      .dppt-research-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary-new-colorprimary-new-color); outline-offset: 1px; }
+      .dppt-research-toggle .dppt-icon { display: block; flex: none; width: 14px; height: 14px; }
+      .dppt-research-toggle span { overflow: hidden; text-overflow: ellipsis; }
+    `;
+
+    // Per-session switch beside the model picker. The host keeps the value in project.json.
+    function ResearchToggle({ t, sessionId, useProjection, readView, runCommand }) {
+      const revision = useProjection('dsh-ppt');
+      const [enabled, setEnabled] = useState(true);
+      const [pending, setPending] = useState(false);
+      const [failed, setFailed] = useState('');
+      useEffect(() => {
+        const controller = new AbortController();
+        readView(sessionId, { kind: 'research' }, controller.signal).then(value => {
+          if (!controller.signal.aborted) setEnabled(value.enabled);
+        }, () => {});
+        return () => controller.abort();
+      }, [readView, sessionId, revision]);
+      async function toggle() {
+        const next = !enabled;
+        setPending(true);
+        setFailed('');
+        try {
+          const result = await runCommand(sessionId, '/ppt-action ' + JSON.stringify({ action: 'research-setting', enabled: next }), []);
+          const outcome = result.value?.result;
+          if (!result.ok || outcome?.kind !== 'success') throw new Error(result.error?.message || outcome?.text || t('viewFailed'));
+          setEnabled(next);
+        } catch (reason) {
+          setFailed(reason?.message || t('viewFailed'));
+        } finally {
+          setPending(false);
+        }
+      }
+      const hint = failed || t('researchToggleHint');
+      return h(React.Fragment, null,
+        h('style', null, TOGGLE_STYLES),
+        h('button', {
+          type: 'button', className: 'dppt-research-toggle', 'aria-pressed': enabled, disabled: pending,
+          title: hint, 'aria-description': hint, onClick: toggle,
+        }, icon('search'), h('span', null, t('researchToggle'))));
+    }
+
     return {
       inject: ['slots', 'locale', 'connection', 'remote', 'remote.commands'],
       apply(ctx) {
@@ -1934,8 +2047,16 @@ window.__ModuleLoader__.load({
           return h(Panel, { ...props, key: props.sessionId, readView, runCommand });
         }
 
+        function Research(props) {
+          if (!props.sessionId || props.useProjection?.('agentPreset') !== 'dsh-ppt') return null;
+          const t = props.t ?? (key => copy.zh[key] ?? key);
+          return h(ResearchToggle, { ...props, t, key: props.sessionId, readView, runCommand });
+        }
+
         ctx.slots.inject('conversation.input.dock', () =>
           ctx.slots.register({ name: 'conversation.input.dock', id: NS, order: 7, locale: NS }, Dock));
+        ctx.slots.inject('conversation.input.right', () =>
+          ctx.slots.register({ name: 'conversation.input.right', id: NS + '-research', order: 0, locale: NS }, Research));
       },
     };
 

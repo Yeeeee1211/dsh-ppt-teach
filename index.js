@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { createProjects } from './src/project.js';
 import { pptProjection } from './src/projection.js';
-import { materialExtractionPrompt, pptPrompt } from './src/prompt.js';
+import { materialExtractionPrompt, pptPrompt, subagentPrompt } from './src/prompt.js';
 import { createMaterialExtraction, EXTRACT_MATERIAL, isMaterialExtractionMessage } from './src/material-extraction.js';
 import { createMaterialLibrary } from './src/material-library.js';
 import { materialTools } from './src/material-tools.js';
+import { createResearch } from './src/research.js';
 import { createSkillSearch, isSkillSearchMessage } from './src/skill-search.js';
-import { failure, guardQuestions, registerTools, scopePlaywright } from './src/tools.js';
+import { failure, guardQuestions, guardSubagents, registerTools, scopePlaywright } from './src/tools.js';
 import { isRecord, PptError, requireThat, validId } from './src/store.js';
 import { topicFromMessage } from './src/workspace.js';
 
@@ -84,8 +85,11 @@ export async function apply(ctx, rawConfig) {
   const library = createMaterialLibrary(libraryDir);
   const extraction = createMaterialExtraction(library, ctx.attachments);
   const materials = materialTools({ library, extraction, project, ask, isPptRoot });
-  registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials);
+  const research = createResearch({ ctx, project, rootFor, isPptRoot });
+  ctx.effect(() => () => research.dispose());
+  registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials, research);
   guardQuestions(ctx, project, rootFor, isPptRoot, skillSearch, extraction);
+  guardSubagents(ctx, project, rootFor, isPptRoot);
   scopePlaywright(ctx, rootFor, isPptRoot);
 
   // The driver claims the first message before assembling the prompt and logging user/message.
@@ -101,10 +105,16 @@ export async function apply(ctx, rawConfig) {
     else if (isSkillSearchMessage(message)) skillSearch.discard(agent.session, message.id);
   });
   ctx.on('session/event', (session, event) => {
+    if (event.type === 'user/message' && event.data.source?.kind === 'subagent-settled') {
+      research.notified(session, event.data.source);
+      return;
+    }
     if (event.type !== 'turn/end') return;
     skillSearch.end(session, event.data.turn);
     extraction.end(session, event.data.turn);
   });
+  ctx.on('subagent/start', info => research.started(info));
+  ctx.on('subagent/end', info => research.ended(info));
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'dsh-ppt:teacher-workflow',
     order: 9200,
@@ -112,6 +122,9 @@ export async function apply(ctx, rawConfig) {
     text: ({ agent }) => {
       const root = rootFor(agent);
       if (!isPptRoot(root)) return '';
+      // The search and fix sub-agents get their own task instead of the root's stage.
+      const role = agent === root ? undefined : research.roleOf(agent);
+      if (role) return subagentPrompt(project.load(root.session, { initialize: false }), role);
       // Read this exact project's Agent.md on every step, including teammate steps.
       const materialPhase = extraction.phase(root.session);
       const current = project.load(root.session, { initialize: !materialPhase, firstTopic: firstTopics.get(root) });
@@ -147,7 +160,9 @@ export async function apply(ctx, rawConfig) {
         request.signal.throwIfAborted();
         const { session } = agent;
         const materialView = ['material-library', 'material-library-detail', 'material-library-snippet'].includes(payload.kind);
-        const value = materialView ? library.view(session, payload) : project.readView(session, payload);
+        const value = materialView ? library.view(session, payload)
+          : payload.kind === 'research-report' ? research.readReport(project.load(session, { initialize: false }), payload.id)
+            : project.readView(session, payload);
         if (payload.kind === 'snapshot') value.materialDraft = library.draft(session);
         result = { ok: true, value };
       } catch (error) {
@@ -244,6 +259,7 @@ export async function apply(ctx, rawConfig) {
         project.save(latest);
       }
     }
+    research.reconcile(agent);
   }
 
   const start = (agent, signal) => activate(agent, signal).catch(error => {
