@@ -1,12 +1,14 @@
 # dsh-ppt 代码地图
 
-本文对应 2026-12-13 的 `main` 代码基线 `82ada6b`。插件包名为 `@local/dsh-ppt`，使用 ESM。下文用函数名定位，源码路径相对仓库根目录。
+本文覆盖 2026-12-13 的 `main` 代码基线 `82ada6b` 和 DSH 0.3.0-rc.1 兼容修复。插件包名为 `@local/dsh-ppt`，使用 ESM。下文用函数名定位，源码路径相对仓库根目录。
 
 > **建议搭配 Playwright 浏览器 MCP 使用。** 在 DSH 中启用标识为 `playwright` 的服务，供主 Agent 和修复子 Agent 复查 HTML 课件的多步交互、动画和翻页。搜索子 Agent 不使用 MCP。离线单页验证和 PPTX 导出通过 `playwright-core` 启动本地浏览器，未配置 MCP 也能运行。
 
 [使用与安装说明](../README.md) · [PPTX 字段与示例](PPTX.md) · [早期桌面验收记录](../NOTES.md)
 
 ## 1. 当前版本
+
+- 适配 [DSH 0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)。PPT 预设已移除旧版的 `dsh-tool-office` 依赖。排查模式无法选择时，检查 `ctx.agentPresets.list()` 中 `dsh-ppt` 的 `broken` 字段。预设里的插件即使被工具权限过滤，也要能正常启动。
 
 - `main` 已合入 PPTX 导出（`340d823`）、跨运行时传输修复（`77ff7ea`）、上下文优化与单页工具（`add56e6`）以及页面视觉规则（`231f481`）。
 - 如果 DSH 通过目录链接加载插件，切换分支会改变下次加载的代码。源码更新后，通过 DSH「应用 → 退出」完全重启，用新 PPT 会话验证。
@@ -69,14 +71,14 @@ test/                    Node 测试，含浏览器、React 和跨进程回归
 | `systemPrompt.section` | `dsh-ppt:teacher-workflow` 顺序为 9200。每步读取根项目，按主流程、命名子任务或独立命令选择提示词。 |
 | `agent/disposed` 与插件卸载 | 清理会话引用、命令、工具限制、定时器和运行中的导出任务。 |
 
-`src/projection.js` 的 `pptProjection` 当前 `stateVersion` 为 4。`init` 从会话头读取 `subagent`。根会话保留最近 40 项资料、32 条用户文字和 Team 选择，跳过技能查找、素材提取、修复及 SVG 通知。子会话不累积教学资料。客户端投影只含 `revision` 与 `subagent`。工具结果、命令完成、回合结束和子任务通知均可触发刷新。
+`src/projection.js` 的 `pptProjection` 当前 `stateVersion` 为 5。`init` 从会话头的 `agentPreset` 和 `origin` 识别初始模式和子会话，后续按 `agent-preset/selected` 更新。旧缓存按会话日志重新计算。根会话保留最近 40 项资料、32 条用户文字和 Team 选择，跳过技能查找、素材提取、修复及 SVG 通知。子会话不累积教学资料。客户端投影只含 `revision` 与 `subagent`。工具结果、命令完成、回合结束和子任务通知均可触发刷新。
 
 ## 3. 上下文与工具范围
 
 ### 角色筛选
 
-1. `src/agent-context.js` 的 `scopePptContext` 用 `scoped.tools.definitions(agent)` 取得含预设继承的工具，通过 `tools.restrict({ deny })` 排除无关项。省略 `agent` 会漏掉预设工具。`tools/change` 处理后注册的工具。预设切换、子任务启动和消息认领都会重新检查作用域。
-2. `src/tools.js` 的 `registerTools` 用 `when` 控制具体 `ppt_*` 工具的可见性，执行前再次校验。`roleTools` 管理命名角色，`searchTools` 在此文件中指技能查找轮，`researchOnly` 专供联网搜索。`structured_output` 是宿主的响应通道。
+1. `src/agent-context.js` 的 `scopePptContext` 在 0.3 合并 `tools.getAll()` 的全局目录与 `tools.getAll(agent)` 的会话工具，在 0.2 调用 `tools.definitions(agent)`。通过 `tools.restrict({ deny })` 排除无关项，跳过宿主保留的 `run_code` 和 `structured_output`。`tools/change` 处理后注册的工具。预设切换、子任务启动和消息认领都会重新检查作用域。
+2. `src/tools.js` 的 `registerTools` 在 0.3 通过 `tools.include` 提供动态工具表，`get` 与 `getAll` 按当前会话、角色和任务筛选。0.2 沿用 `register(tool, { when })`。两条路径都在执行前再次校验。`roleTools` 管理命名角色，`searchTools` 在此文件中指技能查找轮，`researchOnly` 专供联网搜索。`structured_output` 是宿主的响应通道。
 3. `system-prompt/assemble` 移除隐藏工具的帮助、MCP 资源目录和无关服务说明。`agent/pre-step` 过滤本步新增的 `skill-catalog`、`skill-invocation`。宿主策略、身份、运行环境、教师消息和旧历史保留。普通会话不受影响。
 
 | 角色 | 宿主工具 | PPT 权限与提示词 |
@@ -301,11 +303,11 @@ npm pack --dry-run
 git diff --check
 ```
 
-当前基线有 8 个仓库测试文件、36 项测试。打包清单由 `package.json` 的 `files` 决定，预检时检查 `README.md`、`docs/` 和 `src/` 是否齐全。`test/` 仅用于源码开发。
+当前基线有 8 个仓库测试文件、40 项测试。打包清单由 `package.json` 的 `files` 决定，预检时检查 `README.md`、`docs/` 和 `src/` 是否齐全。`test/` 仅用于源码开发。
 
 | 测试文件 | 覆盖范围 |
 | --- | --- |
-| `test/agent-context.test.js` | PPT 与普通会话的工具范围、预设继承、MCP 和设计技能注入 |
+| `test/agent-context.test.js` | PPT 预设依赖、首条资料、两版工具注册、角色隔离、MCP 和设计技能注入 |
 | `test/visual-rules.test.js` | 主 Agent 和两类修复任务共用视觉规则，搜索与独立命令不加载这些规则 |
 | `test/page-fixes.test.js` | SVG 澄清、缩略图、队列、权限、版本冲突、局部替换和离线验证 |
 | `test/review-client.test.js` | 子会话隐藏面板、SVG 图下问答、缩略图和单页提交 |
@@ -322,8 +324,8 @@ git diff --check
 
 | 用到的 | 来源包 | 备注 |
 | --- | --- | --- |
-| `ctx.sessionProjections.register` | dsh-session-projection | reducer 必须是纯函数。改 state 形状要加 `stateVersion`（现为 4） |
-| `ctx.tools.register / guard / restrict` | dsh-tools | `{when}` 按 Agent 逐个判断，子 Agent 也会经过。`guard(exec)` 是同步的，可读到 `exec.name/arguments/agent` |
+| `ctx.sessionProjections.register` | dsh-session-projection | reducer 必须是纯函数。调整状态结构或回放语义时递增 `stateVersion`（现为 5） |
+| `ctx.tools.include / register / guard / restrict` | dsh-tools | 0.3 的 `register` 不再读取第二个参数，按角色启用工具需用 `include`。`guard(exec)` 是同步的，可读到 `exec.name/arguments/agent` |
 | `ctx.commands.register` | dsh-commands | 在 `agent.ctx.inject(['commands'], …)` 作用域内注册 |
 | `ctx.userQuestions.ask` | dsh-user-questions | 确认卡。`detail` 为 Markdown。子 Agent 调用会抛错 |
 | `ctx.attachments.readFileStream / readImage` | dsh-attachment | 只对 file/image 附件块有效 |
@@ -331,7 +333,7 @@ git diff --check
 | `ctx.connection.fetch.register` | dsh-client-connection | Client 经 `ctx.connection.rpc.call('/api', …)` 调用 |
 | `ctx.subagents` | dsh-subagent | `rootOf`、`namesOf(agent).self`（根为 `lead`，子 Agent 为斜杠路径）、`interrupt(childId,{kind:'ancestor',agent})`、`listDescendants` |
 | `ctx.agentTeams` | dsh-agent-team | `isEnabled`、`setEnabled`（仅根）、`createTask(root,{subject,description})`、`getTask`、`updateTask(root,{taskId,expectedRevision,action,owner?,subject?})`。Team 关闭时抛错 |
-| `list_subagent_models` / `subagent` | dsh-tool-subagent | 前者查询可用模型。后者的参数有 `description, prompt, name?, cwd?, provider?, model?, reasoning_effort?`。异步启动，结束时父会话收到 `source.kind:'subagent-settled'` 的 user 消息 |
+| `list_subagent_models` / `subagent` | dsh-tool-subagent | 前者查询可用模型。后者在 0.3 的参数有 `description, prompt, name?, provider?, model?, reasoning_effort?`。异步启动，结束时父会话收到 `source.kind:'subagent-settled'` 的 user 消息 |
 | 原生 `wait_agent` / `send_message` | dsh-tool-subagent-control | `wait_agent` 收到任何新消息即返回（10 s–1 h）。`send_message` 可续用已结束的子 Agent |
 | 原生 `web_search` / `web_fetch` | dsh-tool-web | `web_fetch` 只返回文本 |
 | 用户消息里的 `@文件` | dsh-file-reference | 只是 text 块里的 `@path` / `@"path with space"`，宿主不读内容，模型自己用 `read` 打开 |

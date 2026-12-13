@@ -26,9 +26,15 @@ const viewSchema = {
 
 export const pptProjection = {
   key: 'dsh-ppt',
-  stateVersion: 4,
+  stateVersion: 5,
   stateSchema: schema,
-  init: (header, start) => ({ subagent: header?.origin === 'subagent', active: false, start, revision: 0, materials: [], userTexts: [], teamChoice: null }),
+  // DSH 0.3 records the initial preset on the header. Later selections (and
+  // older logs that only have selection events) still take precedence.
+  init: (header, start) => ({
+    subagent: header?.origin === 'subagent',
+    active: header?.agentPreset === 'dsh-ppt' && header.origin !== 'subagent',
+    start, revision: 0, materials: [], userTexts: [], teamChoice: null,
+  }),
   apply(state, event) {
     if (state.subagent) return state;
     if (event.type === 'agent-preset/selected') {

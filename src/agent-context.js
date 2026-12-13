@@ -9,9 +9,9 @@ const searchTools = new Set(['web_search', 'web_fetch']);
 const repairTools = new Set(['read_image']);
 
 function keepTool(name, role) {
-  // DSH owns this response channel on the child itself. Scoped restrictions
-  // may only reference inherited names, never local response tools.
-  if (name === 'structured_output' || name.startsWith('ppt_')) return true;
+  // DSH owns the child's response channel and reserves the PTC entry.
+  // Neither name can be passed to tools.restrict().
+  if (name === 'structured_output' || name === 'run_code' || name.startsWith('ppt_')) return true;
   if (role === 'research') return searchTools.has(name);
   if (name.startsWith('mcp__playwright__')) return true;
   return (role === 'fix' ? repairTools : rootTools).has(name);
@@ -34,11 +34,14 @@ export function scopePptContext(ctx, rootFor, isPptRoot, research) {
     previous?.dispose();
     if (!role) return;
     const scope = agent.ctx.inject(['tools'], scoped => {
-      // definitions() alone only returns global tools. The agent's preset
-      // also provides inherited tools (notably skill, which injects a catalog).
+      // Always query the agent scope, including tools inherited from its preset.
       const denied = new Set();
       function restrict() {
-        const deny = scoped.tools.definitions(agent).map(tool => tool.name)
+        const tools = scoped.tools;
+        // On 0.3, included registries can enable a tool (e.g. Team) later
+        // without a tools/change event. Deny those catalog names up front.
+        const visible = tools.getAll ? [...tools.getAll(), ...tools.getAll(agent)] : tools.definitions(agent);
+        const deny = [...new Set(visible.map(tool => tool.name))]
           .filter(name => !denied.has(name) && !keepTool(name, role));
         if (!deny.length) return;
         for (const name of deny) denied.add(name);

@@ -1,9 +1,77 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { scopePptContext } from '../src/agent-context.js';
 import { pptPrompt, subagentPrompt } from '../src/prompt.js';
 import { subagentDraftState } from '../src/research.js';
 import { readSkill } from '../src/skills.js';
+import { registerTools } from '../src/tools.js';
+import { pptProjection } from '../src/projection.js';
+
+test('PPT preset can load without the Office plugin removed from DSH 0.3', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const patch = readFileSync(new URL('../' + pkg.dsh.bundle.patch, import.meta.url), 'utf8');
+  assert.ok(patch.includes(pkg.name));
+  assert.match(patch, /@deepseek-ai\/dsh-agent-preset/);
+  assert.doesNotMatch(patch, /@deepseek-ai\/dsh-tool-office\b/);
+});
+
+test('0.2 still gates registered tools by step when there is no composable registry', () => {
+  const main = { session: {} }, normal = { session: {} };
+  const predicates = new Map();
+  const ctx = { effect: fn => fn(), tools: {
+    register(tool, { when }) { predicates.set(tool.name, when); },
+  } };
+  registerTools(ctx, {}, agent => agent, agent => agent === main);
+  assert.equal(predicates.get('ppt_deck_create')({ agent: main }), true);
+  assert.equal(predicates.get('ppt_deck_create')({ agent: normal }), false);
+  assert.equal(predicates.get('ppt_research_report')({ agent: main }), false);
+});
+
+test('a 0.3 session created in PPT mode collects the first message without a preset change', () => {
+  const message = { seq: 0, type: 'user/message', data: {
+    source: { kind: 'user' }, content: [{ type: 'text', text: '二分查找 @lesson.md' }],
+  } };
+  const initial = pptProjection.init({ agentPreset: 'dsh-ppt' }, 0);
+  const state = pptProjection.apply(initial, message);
+  assert.equal(state.materials[0].path, 'lesson.md');
+  assert.equal(state.userTexts[0].text, '二分查找 @lesson.md');
+  assert.equal(state.revision, 1);
+  const switched = pptProjection.apply(state, { seq: 1, type: 'agent-preset/selected', data: { agentPreset: 'standard' } });
+  assert.equal(pptProjection.apply(switched, { ...message, seq: 2 }), switched);
+  const child = pptProjection.init({ agentPreset: 'dsh-ppt', origin: 'subagent' }, 0);
+  assert.equal(pptProjection.apply(child, message), child);
+});
+
+test('0.3 tool registry resolves the same live permissions for listings, lookups and execution', async () => {
+  let registry, phase;
+  const main = { session: {} }, normal = { session: {} };
+  const child = role => ({ session: {}, root: main, role });
+  const fix = child('fix'), search = child('research');
+  const ctx = {
+    effect: fn => fn(),
+    tools: { include(source) { registry = source; }, register() { assert.fail('0.3 ignores register options'); } },
+  };
+  registerTools(ctx, {}, agent => agent.root ?? agent, agent => agent === main,
+    { phase: () => phase }, { phase: () => undefined }, undefined, { roleOf: agent => agent.role });
+  const names = agent => registry.getAll(agent).map(tool => tool.name);
+  assert.deepEqual(names(normal), []);
+  assert.deepEqual(names({}), []); // A preset scope is not a live Agent.
+  assert.ok(names(undefined).includes('ppt_deck_edit')); // Host catalog for restrictions
+  assert.deepEqual(names(search).sort(), ['ppt_research_fetch', 'ppt_research_report', 'ppt_workflow_status']);
+  assert.equal(registry.get('ppt_research_report', main), undefined);
+  assert.equal(registry.get('ppt_deck_create', fix), undefined);
+  const edit = registry.get('ppt_deck_edit', main);
+  assert.ok(edit && registry.getAll(main).includes(edit));
+  assert.equal(registry.get('ppt_deck_edit', normal), undefined);
+  phase = 'searching';
+  assert.equal(registry.get('ppt_deck_edit', main), undefined);
+  assert.ok(!names(main).includes('ppt_deck_edit'));
+  assert.equal((await edit.execute({}, { agent: main })).error.code, 'PPT_MODE');
+  assert.equal(registry.get('ppt_deck_edit', fix), edit);
+  phase = undefined;
+  assert.equal(registry.get('ppt_deck_edit', main), edit);
+});
 
 test('PPT scopes include preset tools, handle delayed children and reconnects, and leave other sessions alone', async () => {
   const handlers = new Map(), agents = new Map(), changes = new Set();
@@ -26,11 +94,13 @@ test('PPT scopes include preset tools, handle delayed children and reconnects, a
           change = handler;
         },
         tools: {
-          definitions(scope) {
+          getAll(scope) {
+            if (scope === undefined) return [{ name: 'team_task_create' }];
             assert.equal(scope, agent);
-            return agent.visible().map(name => ({ name }));
+            return [...agent.visible(), 'run_code'].map(name => ({ name }));
           },
           restrict({ deny }) {
+            assert.ok(!deny.includes('run_code'), 'the PTC entry is reserved by DSH');
             for (const name of deny) denied.add(name);
             change();
           },
@@ -51,12 +121,14 @@ test('PPT scopes include preset tools, handle delayed children and reconnects, a
   emit('subagent/start', { id: fix.id });
   const search = create('search', main, 'research');
   emit('agent/created', { agent: search });
+  tools.push('team_task_create');
+  assert.ok(!main.visible().includes('team_task_create'));
   tools.push('mcp__other__late', 'mcp__playwright__browser_snapshot');
   for (const change of changes) change();
   assert.deepEqual(normal.visible(), tools);
   assert.deepEqual(fix.visible(), ['read_image', 'mcp__playwright__browser_click', 'mcp__playwright__browser_snapshot']);
   assert.deepEqual(search.visible(), ['web_fetch', 'web_search']);
-  assert.deepEqual(main.visible(), tools.filter(name => !['skill', 'mcp__github__issue', 'mcp__other__late'].includes(name)));
+  assert.deepEqual(main.visible(), tools.filter(name => !['skill', 'team_task_create', 'mcp__github__issue', 'mcp__other__late'].includes(name)));
   const sections = ['harness:identity', 'tool:pwsh', 'mcp-resource-servers', 'mcp:github', 'mcp:playwright',
     'tool:goal', 'dsh-ppt:teacher-workflow'].map(name => ({ name }));
   const assemble = agent => emit('system-prompt/assemble', {}, { agent }, async () => ({ sections }));

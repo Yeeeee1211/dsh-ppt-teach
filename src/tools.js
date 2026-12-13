@@ -229,8 +229,9 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
       }, ['cases']),
       (p, args, exec) => research.writeReport(p, args, exec)],
   ];
+  const entries = new Map();
   function register([name, description, parameters, handle], available) {
-    ctx.effect(() => ctx.tools.register({
+    const tool = {
       name, description, parameters,
       output: { schema: { type: 'object' }, render: resultContent },
       async execute(args, exec) {
@@ -247,10 +248,8 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
           return { ok: false, error: failure(error) };
         }
       },
-    }, { when: ({ agent }) => {
-      const root = rootFor(agent);
-      return isPptRoot(root) && available(agent, root);
-    } }));
+    };
+    entries.set(name, { tool, available });
   }
 
   const pptWorkflow = root => !extraction?.phase(root.session);
@@ -291,6 +290,39 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
       const needsRoot = definition[0] === 'ppt_material_recommend';
       register(definition, (agent, root) => available(definition[0], agent, root, () => pptWorkflow(root)
         && !skillSearch?.phase(root.session) && (!needsRoot || agent === root)));
+    }
+  }
+
+  // DSH 0.3 removed register(tool, { when }). A live registry keeps both
+  // schema listing and direct lookup in sync when the task or preset changes.
+  // Unscoped queries enumerate the catalog for host composition and validation.
+  if (typeof ctx.tools.include === 'function') {
+    const catalog = [...entries.values()].map(entry => entry.tool);
+    const pptRoot = scope => {
+      if (!scope?.session) return; // Preset inspection also passes a scope key.
+      const root = rootFor(scope);
+      return isPptRoot(root) ? root : undefined;
+    };
+    ctx.effect(() => ctx.tools.include({
+      get(name, scope) {
+        const entry = entries.get(name);
+        if (!entry || scope === undefined) return entry?.tool;
+        const root = pptRoot(scope);
+        return root && entry.available(scope, root) ? entry.tool : undefined;
+      },
+      getAll(scope) {
+        if (scope === undefined) return catalog;
+        const root = pptRoot(scope);
+        return root ? catalog.filter(tool => entries.get(tool.name).available(scope, root)) : [];
+      },
+    }));
+  } else {
+    // DSH 0.2 evaluates admission once per step.
+    for (const { tool, available } of entries.values()) {
+      ctx.effect(() => ctx.tools.register(tool, { when: ({ agent }) => {
+        const root = rootFor(agent);
+        return isPptRoot(root) && available(agent, root);
+      } }));
     }
   }
 }

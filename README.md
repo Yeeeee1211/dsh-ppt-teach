@@ -200,6 +200,8 @@ PPT 模式会过滤其他 MCP 工具和通用技能目录。主 Agent 和修复�
 
 ## 安装
 
+已适配 [DSH 0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)。如果升级后无法选择 **PPT 模式**，请更新 DSH 已链接的插件目录，从 **应用 → 退出** 完全退出后重新启动。插件列表中的名称是 `dsh-ppt`，已有课件可以在原会话中继续使用。
+
 从源码安装时，先在 Node.js 24 环境下进入插件目录执行：
 
 ```powershell
@@ -218,7 +220,7 @@ npm run pptx:browser
 
 要求：
 
-- DSH Desktop（本插件在 0.2.2-rc.5 上开发并跑通主要流程）；
+- DSH Desktop。保留 0.2 系列的工具注册方式，本轮用 0.3.0-rc.1 的宿主验证了预设、命令和课件面板。
 - 需要改稿、读批注图时，请在右下角选择支持图片输入的模型，否则会提示换成支持读图的模型。
 
 ## 目录结构
