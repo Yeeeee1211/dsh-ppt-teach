@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { isMaterialExtractionMessage } from './material-extraction.js';
 import { isSkillSearchMessage } from './skill-search.js';
+import { isPageFixMessage } from './page-fixes.js';
+import { isAssetMessage } from './asset-review.js';
 import { fileMentions } from './workspace.js';
 
 const allText = event => (event.data.content ?? [])
@@ -10,31 +12,33 @@ const allText = event => (event.data.content ?? [])
 
 const schema = {
   parse(value) {
-    if (typeof value?.active !== 'boolean' || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.start)
+    if (typeof value?.active !== 'boolean' || typeof value.subagent !== 'boolean' || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.start)
       || !Array.isArray(value.materials) || !Array.isArray(value.userTexts)) throw new Error('Invalid dsh-ppt projection');
     return value;
   },
 };
-const numberSchema = {
+const viewSchema = {
   parse(value) {
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid dsh-ppt revision');
+    if (!Number.isSafeInteger(value?.revision) || value.revision < 0 || typeof value.subagent !== 'boolean') throw new Error('Invalid dsh-ppt view');
     return value;
   },
 };
 
 export const pptProjection = {
   key: 'dsh-ppt',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: schema,
-  init: (_header, start) => ({ active: false, start, revision: 0, materials: [], userTexts: [], teamChoice: null }),
+  init: (header, start) => ({ subagent: header?.origin === 'subagent', active: false, start, revision: 0, materials: [], userTexts: [], teamChoice: null }),
   apply(state, event) {
+    if (state.subagent) return state;
     if (event.type === 'agent-preset/selected') {
       const active = event.data.agentPreset === 'dsh-ppt';
       return active !== state.active ? { ...state, active, revision: event.seq + 1 } : state;
     }
     if (event.seq < state.start || !state.active) return state;
     if (event.type === 'user/message' && event.data.source?.kind === 'user'
-      && !isSkillSearchMessage(event.data) && !isMaterialExtractionMessage(event.data)) {
+      && !isSkillSearchMessage(event.data) && !isMaterialExtractionMessage(event.data)
+      && !isPageFixMessage(event.data) && !isAssetMessage(event.data)) {
       const materials = new Map(state.materials.map(item => [item.id, item]));
       for (const block of event.data.content ?? []) {
         if ((block.type === 'file' || block.type === 'image') && typeof block.attachment?.attachmentId === 'string') {
@@ -60,5 +64,5 @@ export const pptProjection = {
     if (['tool/result', 'command/done', 'turn/end'].includes(event.type)) return { ...state, revision: event.seq + 1 };
     return state;
   },
-  wire: { viewSchema: numberSchema, view: state => state.revision, summary: false },
+  wire: { viewSchema, view: ({ revision, subagent }) => ({ revision, subagent }), summary: false },
 };

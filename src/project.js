@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
 import { isRecord, newId, PptError, requireThat, textField, validId } from './store.js';
-import { createDeck, renderDeckHtml, renderSlideSvg, validateSlide } from './deck.js';
-import { CODE_PARTS, MAX_CODE_BYTES, renderSlideDocument } from './html-slide.js';
+import { createDeck, renderDeckHtml, renderSlideSvg, updatePrintLayout, validateSlide } from './deck.js';
+import { CODE_PARTS, MAX_CODE_BYTES, referencedAssets, renderSlideDocument, slideThumbnailSource } from './html-slide.js';
 import { sanitizeSvg, validateAssetName } from './svg.js';
 import { sketchSummary, sketchSvg, validateSketch } from './sketch.js';
 import { createSkillLibrary, mainSkill, readSkill, skillCatalog, skillEnabled, skillOwner, skillSummary } from './skills.js';
 import { nextFixName, normalizeSubagentState, researchStatus, researchView, subagentDraftState } from './research.js';
 import { createProjectLocator } from './workspace.js';
+import { askAboutAsset, inAssetReview, reviewAsset } from './asset-review.js';
+import { enqueuePageFix, hasPageFix, pageFixView, pageJobFor, pendingPageJobs } from './page-fixes.js';
+import { exportSummary } from './pptx/plan.js';
+import { pageContext, patchSlide } from './page-tools.js';
+import { verifyPage } from './page-verify.js';
 
 const STATE_BYTES = 4 * 1024 * 1024;
 const DECK_BYTES = 16 * 1024 * 1024;
@@ -19,7 +24,7 @@ const INITIAL_RULES = '# 课件全局规则\n\n暂无全局规则。\n';
 function phase(state, deck) {
   if (!state.materialsReady) return 'materials';
   if (state.brief?.status !== 'approved') return state.brief?.status === 'pending' ? 'brief' : 'interview';
-  if (deck === null && (!state.assets.length || state.assets.some(asset => ['pending', 'revise'].includes(asset.status)))) return 'assets';
+  if (deck === null && (!state.assets.length || inAssetReview(state))) return 'assets';
   if (state.publishedRevision === null) return 'draft';
   if (state.round !== null) return 'revision';
   if (state.ruleChange !== null) return 'rules';
@@ -62,6 +67,8 @@ function ruleDocument(rules) {
 export function createProjects(config, stateOfSession) {
   const locateProject = createProjectLocator(config.outputDir);
   const skillLibrary = createSkillLibrary(config.outputDir);
+  // Private child edits are never exposed as reviewable slides before successful settlement.
+  const stagedSlides = new WeakMap();
 
   function projectId(session) {
     requireThat(typeof session?.id === 'string' && session.id.length <= 250, 'BAD_SESSION', '找不到 PPT 会话。');
@@ -99,7 +106,7 @@ export function createProjects(config, stateOfSession) {
       };
     }
     return {
-      id, store, files, state, deck, rules: storedRules ?? INITIAL_RULES, session, projection,
+      id, store, files, state, deck, rules: storedRules ?? INITIAL_RULES, session, projection, skillLibrary,
       directory: store.path(folder),
       initialized: initialize || storedRules !== undefined,
     };
@@ -155,11 +162,33 @@ export function createProjects(config, stateOfSession) {
     return project.files('decks', project.deck.deckId + '-final.html');
   }
 
+  function allApproved(project) {
+    const { deck, state } = project;
+    return deck && deck.slides.length && !state.round && !state.ruleChange && !state.pageFixes.length
+      && state.publishedRevision === deck.revision
+      && deck.slides.every(slide => state.approvals[slide.id] === slide.revision);
+  }
+
+  function pptxSource(session, request) {
+    const project = load(session, { initialize: false });
+    const { deck, state } = project;
+    ensureReady(allApproved(project) && state.finalRevision === deck.revision, '请先通过当前版本的全部页面。');
+    requireThat(request.deckId === deck.deckId && request.revision === deck.revision,
+      'DECK_CHANGED', '定稿已更改。请刷新后重新导出。');
+    // Avoid rebuilding the entire final HTML on every download request.
+    const ids = new Set();
+    for (const slide of deck.slides) {
+      if (slide.presentation) for (const id of referencedAssets(slide.presentation)) ids.add(id);
+      if (slide.layout === 'image-text' && slide.assetId && !slide.elements) ids.add(slide.assetId);
+      for (const element of slide.elements ?? []) if (element.kind === 'asset') ids.add(element.assetId);
+    }
+    const source = { deck, assets: [...ids].map(id => [id, readAsset(project, id)]) };
+    return { project, source, hash: HASH(JSON.stringify(source)) };
+  }
+
   function finalizeIfReady(project) {
     const { deck, state } = project;
-    if (!deck || !deck.slides.length || state.round || state.ruleChange
-      || state.publishedRevision !== deck.revision
-      || !deck.slides.every(slide => state.approvals[slide.id] === slide.revision)) return false;
+    if (!allApproved(project)) return false;
     project.store.write(finalFile(project), renderDeckHtml(deck, id => readAsset(project, id), 'final'));
     state.finalRevision = deck.revision;
     return true;
@@ -189,12 +218,14 @@ export function createProjects(config, stateOfSession) {
         slides: deck.slides.map((slide, idx) => ({
           id: slide.id, title: slide.title, number: idx + 1, revision: slide.revision,
           approved: state.approvals[slide.id] === slide.revision, interactive: Boolean(slide.presentation),
+          fix: pageFixView(state, slide.id), draftRevision: draftRevision(state, slide),
         })),
       },
       reviewRound: state.round && { id: state.round.id, pages: state.round.pages },
       ruleChange: state.ruleChange,
-      final: deck && state.finalRevision === deck.revision && !state.round && !state.ruleChange
-        ? { path: project.store.path(...finalFile(project)), name: deck.deckId + '.html' } : null,
+      final: deck && state.finalRevision === deck.revision && !state.round && !state.ruleChange && !state.pageFixes.length
+        ? { path: project.store.path(...finalFile(project)), name: deck.deckId + '.html',
+          pptx: allApproved(project) ? exportSummary(deck) : null } : null,
       rulesPath: project.store.path(...project.files('Agent.md')),
       limits: { maxStrokes: config.maxStrokes, maxSketchBytes: config.maxSketchBytes },
     };
@@ -212,11 +243,13 @@ export function createProjects(config, stateOfSession) {
       }
       case 'asset': return { svg: readAsset(project, request.id, true) };
       case 'research': return researchView(project.state);
+      case 'thumbnail':
       case 'slide': {
         const { deck, state } = project;
         ensureReady(deck && state.publishedRevision !== null, '课件审阅稿还在制作。');
         const slide = requirePageRevision(project, request.id, request.revision);
         const asset = id => readAsset(project, id);
+        if (request.kind === 'thumbnail' && slide.presentation) return slideThumbnailSource(slide.presentation, asset);
         return slide.presentation ? { html: renderSlideDocument(slide.presentation, asset, { preview: true }) }
           : { svg: renderSlideSvg(deck, slide, asset) };
       }
@@ -225,14 +258,20 @@ export function createProjects(config, stateOfSession) {
         ensureReady(snapshot.final, '所有页面通过审核后即可下载定稿。');
         const html = project.store.readText(finalFile(project), 32 * 1024 * 1024);
         requireThat(html !== undefined, 'FINAL_NOT_FOUND', '找不到定稿文件。');
-        return { name: snapshot.final.name, html };
+        return { name: snapshot.final.name, html: updatePrintLayout(html) };
       }
       default: throw new PptError('BAD_ACTION', '无法读取这个课件视图。');
     }
   }
 
+  function draftRevision(state, slide) {
+    const prior = state.pageDrafts?.[slide.id];
+    return prior?.revision === slide.revision ? prior.base : slide.revision;
+  }
+
   function beginRound(project, pages, sketches, note, scope) {
     const { deck, state } = project;
+    ensureReady(!state.pageFixes.length, '请先完成单页修复，再提交批量修改。');
     const round = { id: newId('round'), pages, sketches, note, seen: [] };
     if (scope === 'unapproved') {
       round.scope = scope;
@@ -288,31 +327,41 @@ export function createProjects(config, stateOfSession) {
         break;
       }
       case 'asset-review': {
-        const asset = state.assets.find(asset => asset.id === validId(request.id));
-        ensureReady(asset && (asset.status === 'pending' || asset.status === 'revise'), '这张素材已处理。');
-        requireThat(['approve', 'revise', 'discard'].includes(request.decision), 'BAD_ACTION', '素材审核选项不正确。');
-        asset.status = { approve: 'approved', revise: 'revise', discard: 'discarded' }[request.decision];
-        if (request.decision === 'revise') {
-          asset.feedback = textField(request.note ?? '', 1000, '素材修改意见');
-          wake = '有一张 SVG 素材已退回。请读取素材审核意见，有疑问先问我。';
-        } else if (!deck && !state.assets.some(asset => ['pending', 'revise'].includes(asset.status))) {
+        wake = reviewAsset(state, request);
+        if (!deck && !inAssetReview(state)) {
           wake = '首批 SVG 已逐张审核。请用通过的素材生成课件初版。';
         }
+        break;
+      }
+      case 'retry-page-fix':
+      case 'discard-page-fix': {
+        reviewable(project);
+        const job = state.pageFixes.find(item => item.id === request.id);
+        ensureReady(job?.status === 'failed', '这条修复任务已更新，请刷新后再试。');
+        if (request.action === 'retry-page-fix') job.status = 'queued';
+        else state.pageFixes.splice(state.pageFixes.indexOf(job), 1);
         break;
       }
       case 'submit-review': {
         reviewable(project);
         const scope = request.scope;
-        requireThat(scope === undefined || scope === 'unapproved', 'BAD_SELECTION', '请选择本轮要修改的页面范围。');
-        if (request.deckRevision !== undefined) requireThat(request.deckRevision === deck.revision, 'DECK_CHANGED', '课件已更新，请在新版提交审核。');
+        requireThat(scope === undefined || scope === 'unapproved' || scope === 'page', 'BAD_SELECTION', '请选择本轮要修改的页面范围。');
+        if (scope !== 'page' && request.deckRevision !== undefined) requireThat(request.deckRevision === deck.revision, 'DECK_CHANGED', '课件已更新，请在新版提交审核。');
         const ids = distinctIds(request.sketchIds ?? [], '草图编号', config.maxDeckSlides * 2, true);
-        const note = textField(request.note ?? '', 2500, '整套课件备注');
+        const note = scope === 'page' ? textField(request.note ?? '', 2000, '本页备注') : textField(request.note ?? '', 2500, '整套课件备注');
         const sketches = ids.map(id => {
           const sketch = state.sketches.find(item => item.id === id);
           requireThat(sketch?.pageId, 'SKETCH_NOT_FOUND', '这张草图还未保存到相应页面。');
           requirePageRevision(project, sketch.pageId, sketch.pageRevision);
           return sketch;
         });
+        if (scope === 'page') {
+          ensureReady(!state.ruleChange, '请先确认全局规则的修改范围。');
+          const slide = requirePageRevision(project, request.pageId, request.pageRevision);
+          requireThat(sketches.every(item => item.pageId === slide.id), 'BAD_SELECTION', '单页修复只能提交本页的批注和草图。');
+          enqueuePageFix(state, slide, ids, note);
+          break;
+        }
         const unapproved = scope === 'unapproved';
         const target = unapproved ? deck.slides.filter(slide => state.approvals[slide.id] !== slide.revision) : deck.slides;
         const pages = unapproved || note ? target.map(slide => slide.id) : [...new Set(sketches.map(sketch => sketch.pageId))];
@@ -344,6 +393,7 @@ export function createProjects(config, stateOfSession) {
         for (const item of request.pages) {
           requireThat(isRecord(item), 'BAD_SELECTION', '页面选择无效。');
           const slide = requirePageRevision(project, item.id, item.revision);
+          ensureReady(!hasPageFix(state, slide.id), '这页还有修复意见待处理，请看过新版再通过。');
           state.approvals[slide.id] = slide.revision;
         }
         finalizeIfReady(project);
@@ -392,6 +442,7 @@ export function createProjects(config, stateOfSession) {
 
   function describeSketch(project, args) {
     const { state } = project;
+    if (project.pageFix) requireThat(project.pageFix.sketches.includes(args.sketchId), 'BAD_SELECTION', '只能读取这次单页修复分配的批注。');
     const item = args.sketchId === undefined ? state.sketches.at(-1) : state.sketches.find(entry => entry.id === validId(args.sketchId));
     requireThat(item, 'SKETCH_NOT_FOUND', '当前会话里没有这张草图。');
     const file = project.files('sketches', item.id + '.json');
@@ -471,6 +522,7 @@ export function createProjects(config, stateOfSession) {
     const rules = normalizeRules(args.rules);
     const newDoc = ruleDocument(rules);
     if (newDoc === project.rules) return { path: project.store.path(...project.files('Agent.md')), changed: false, pendingScope: state.ruleChange };
+    ensureReady(!state.pageFixes.length, '请先完成单页修复，再调整全局规则。');
     const impact = args.affectedPages === undefined
       ? deck?.slides.map(slide => slide.id) ?? []
       : distinctIds(args.affectedPages, '受影响页面', config.maxDeckSlides, true);
@@ -488,6 +540,12 @@ export function createProjects(config, stateOfSession) {
     return { path: project.store.path(...project.files('Agent.md')), changed: true, pendingScope: state.ruleChange };
   }
 
+  function requestAssetQuestion(project, args) {
+    const result = askAboutAsset(project.state, args);
+    save(project);
+    return result;
+  }
+
   function proposeAssets(project, args) {
     const { state } = project;
     ensureReady(state.brief?.status === 'approved', '请先等待教师确认制作简报。');
@@ -498,7 +556,9 @@ export function createProjects(config, stateOfSession) {
       requireThat(isRecord(asset), 'BAD_ASSETS', 'SVG 素材格式不正确。');
       const replaces = asset.replaces;
       if (replaces !== undefined) {
-        requireThat(!replacements.has(replaces) && state.assets.some(item => item.id === replaces && item.status === 'revise'), 'BAD_ASSETS', '请选择教师退回的素材。');
+        const prior = state.assets.find(item => item.id === replaces);
+        requireThat(!replacements.has(replaces) && prior?.status === 'revise', 'BAD_ASSETS', '请选择教师退回的素材。');
+        ensureReady(!prior.question, '请等教师回答该图的问题再替换，其他素材可以继续处理。');
         replacements.add(replaces);
       }
       return {
@@ -518,7 +578,7 @@ export function createProjects(config, stateOfSession) {
   function newDeck(project, args) {
     const { state, deck } = project;
     ensureReady(state.brief?.status === 'approved' && state.assets.length
-      && !state.assets.some(asset => ['pending', 'revise'].includes(asset.status)), '先完成 SVG 素材审核，再生成初版课件。');
+      && !inAssetReview(state), '先完成 SVG 素材审核，再生成初版课件。');
     if (deck) return { deckId: deck.deckId, path: project.store.path(...project.files('decks', deck.deckId + '.json')), slideCount: deck.slides.length };
     project.deck = createDeck(args.title, args.theme, args.aspect);
     state.deckId = project.deck.deckId;
@@ -545,6 +605,43 @@ export function createProjects(config, stateOfSession) {
     return content;
   }
 
+  function forAgent(session, childId) {
+    const p = load(session);
+    const job = childId && pageJobFor(p.state, childId);
+    if (!job) return p;
+    p.pageFix = job;
+    const staged = stagedSlides.get(session)?.get(job.childId);
+    if (staged) p.deck.slides[p.deck.slides.indexOf(page(p, job.pageId))] = staged;
+    return p;
+  }
+
+  // Merge into the latest deck synchronously so children can finish in any order.
+  function settlePageFix(p, job, completed) {
+    const staged = stagedSlides.get(p.session);
+    const slide = staged?.get(job.childId);
+    staged?.delete(job.childId);
+    if (!completed || !slide) return false;
+    const { state, deck } = p;
+    const prior = requirePageRevision(p, job.pageId, job.pageRevision);
+    reviewable(p);
+    const index = deck.slides.indexOf(prior);
+    const next = { ...deck, slides: deck.slides.with(index, slide), revision: deck.revision + 1 };
+    const html = draftHtml(p, next);
+    writeDeck({ ...p, deck: next });
+    try {
+      p.store.write(p.files('decks', next.deckId + '.html'), html);
+    } catch (error) {
+      writeDeck(p);
+      throw error;
+    }
+    // Keep the storage key for unsent annotations across background repairs.
+    state.pageDrafts = { ...state.pageDrafts, [slide.id]: { base: draftRevision(state, prior), revision: slide.revision } };
+    p.deck = next;
+    state.publishedRevision = next.revision;
+    state.pageFixes.splice(state.pageFixes.indexOf(job), 1);
+    return true;
+  }
+
   function editDeck(project, args) {
     const { state } = project;
     const deck = getDeck(project, args.deckId);
@@ -561,6 +658,16 @@ export function createProjects(config, stateOfSession) {
         existing, defaultTitle, approvedAssets: approvedAssets(project), sketchIds: new Set(state.sketches.map(item => item.id)),
       });
     };
+    const job = project.pageFix;
+    if (job) {
+      ensureReady(action === 'update_slide' && args.slideId === job.pageId, '单页修复只能更新分配给你的当前页。');
+      const prior = requirePageRevision(project, job.pageId, args.expectedPageRevision);
+      ensureReady(job.sketches.every(id => job.seen.includes(id)), '请先调用 ppt_sketch_read 看完本页的实际批注图和草图。');
+      const slide = make(prior);
+      if (!stagedSlides.has(project.session)) stagedSlides.set(project.session, new Map());
+      stagedSlides.get(project.session).set(job.childId, slide);
+      return { deckId: deck.deckId, slideId: slide.id, pageRevision: slide.revision, changed: true, staged: true };
+    }
     if (args.expectedRevision !== undefined) requireThat(deck.revision === args.expectedRevision, 'DECK_CHANGED', '课件已更新。请重新读取后再修改。');
     const needsExisting = action === 'update_slide' || action === 'move_slide' || action === 'delete_slide';
     let existing;
@@ -624,10 +731,28 @@ export function createProjects(config, stateOfSession) {
     };
   }
 
+  function toolSlide(project, args) {
+    const id = args.slideId ?? project.pageFix?.pageId;
+    if (args.deckId !== undefined) getDeck(project, args.deckId);
+    if (project.pageFix) ensureReady(id === project.pageFix.pageId, '本次单页修复只能处理分配的页面。');
+    else if (project.batchFix) ensureReady(project.state.round?.pages.includes(id), '请在本轮页面范围内操作。');
+    return args.expectedPageRevision === undefined ? page(project, id)
+      : requirePageRevision(project, id, args.expectedPageRevision);
+  }
+
+  function patchPage(project, args) {
+    requireThat(Number.isSafeInteger(args.expectedPageRevision), 'PAGE_CHANGED', '局部修改需要当前页面版本号。');
+    const slide = toolSlide(project, args);
+    return editDeck(project, {
+      deckId: project.deck.deckId, action: 'update_slide', slideId: slide.id,
+      expectedPageRevision: args.expectedPageRevision, slide: patchSlide(slide, args.changes),
+    });
+  }
+
   function deckGet(project, args) {
     const deck = getDeck(project, args.deckId);
     if (args.slideId !== undefined) {
-      const slide = page(project, args.slideId);
+      const slide = toolSlide(project, args);
       if (args.sourcePart !== undefined || args.sourceOffset !== undefined) {
         requireThat(slide.presentation && CODE_PARTS.includes(args.sourcePart), 'BAD_HTML', '请选择 html、css 或 javascript 源码。');
         const code = Array.from(slide.presentation[args.sourcePart]);
@@ -662,12 +787,21 @@ export function createProjects(config, stateOfSession) {
       };
     }
     const { slides, ...identity } = deck;
-    return { ...identity, slideCount: slides.length, slides: slides.map(({ id, title, layout, revision }) => ({ id, title, layout, revision })) };
+    const visible = project.pageFix ? slides.filter(s => s.id === project.pageFix.pageId)
+      : project.batchFix ? slides.filter(s => project.state.round?.pages.includes(s.id)) : slides;
+    return { ...identity, slideCount: visible.length, slides: visible.map(({ id, title, layout, revision }) => ({ id, title, layout, revision })) };
+  }
+
+  function draftHtml(project, deck) {
+    const html = renderDeckHtml(deck, id => readAsset(project, id));
+    requireThat(Buffer.byteLength(html) <= 32 * 1024 * 1024, 'DECK_LIMIT', '课件 HTML 过大，请精简图形。');
+    return html;
   }
 
   function renderDraft(project, args) {
     const { state } = project;
     const deck = getDeck(project, args.deckId);
+    ensureReady(!state.pageFixes.length, '单页修复完成后自动交回审核，无需渲染整轮。');
     requireThat(args.format === undefined || args.format === 'html', 'BAD_FORMAT', '课件支持 HTML。');
     if (state.publishedRevision !== null && state.round === null && state.publishedRevision !== deck.revision) {
       throw new PptError('PPT_STAGE', '请先提交本轮审阅意见。');
@@ -679,8 +813,7 @@ export function createProjects(config, stateOfSession) {
       const remaining = deck.slides.filter(({ id, revision }) => state.round.pageRevisions[id] === revision && !checked.includes(id));
       ensureReady(remaining.length === 0, '请先处理本轮的 ' + remaining.map(slide => slide.id).join('、') + '。无需修改的页可放入 checkedPageIds。');
     }
-    const html = renderDeckHtml(deck, id => readAsset(project, id));
-    requireThat(Buffer.byteLength(html) <= 32 * 1024 * 1024, 'DECK_LIMIT', '课件 HTML 过大，请精简图形。');
+    const html = draftHtml(project, deck);
     const htmlPath = project.store.write(project.files('decks', deck.deckId + '.html'), html);
     // An empty file is useful as a render check, but cannot enter teacher review.
     if (deck.slides.length > 0) {
@@ -693,35 +826,48 @@ export function createProjects(config, stateOfSession) {
 
   function status(project, assetOffset = 0) {
     const { state, deck } = project;
+    if (project.pageFix) {
+      const { pageId, note, sketches } = project.pageFix;
+      return { stage: 'review', deckId: deck.deckId, projectDir: project.directory,
+        reviewRound: { scope: 'page', pages: [pageId], pageRevision: page(project, pageId).revision, note, sketches } };
+    }
     requireThat(Number.isSafeInteger(assetOffset) && assetOffset >= 0, 'BAD_OFFSET', '素材列表位置无效。');
     const assets = state.assets.slice(assetOffset, assetOffset + 10);
     const { pageRevisions, ...round } = state.round ?? {};
     return {
       stage: phase(state, deck), materials: receivedMaterials(project).slice(-12),
       brief: state.brief && Object.fromEntries(Object.entries(state.brief).filter(([key]) => key !== 'rules')),
-      assets: assets.map(({ feedback, ...asset }) => ({ ...asset, feedback: feedback.slice(0, 150) })),
+      assets: assets.map(({ feedback, question, clarification, ...asset }) => ({
+        ...asset, feedback: feedback.slice(0, 150),
+        ...(question && { awaitingAnswer: true }),
+        ...(clarification && asset.status === 'revise' && { answer: clarification.answer.slice(0, 200) }),
+      })),
       nextAssetOffset: assetOffset + assets.length < state.assets.length ? assetOffset + assets.length : null,
       deckId: deck?.deckId ?? null, slideCount: deck?.slides.length ?? 0,
       projectDir: project.directory,
       rulesPath: project.store.path(...project.files('Agent.md')),
       ruleChange: state.ruleChange, reviewRound: state.round && round, boardRequest: state.boardRequest ?? null,
-      recentSketches: state.sketches.slice(-8).map(({ id, pageId, summary }) => ({ id, pageId, summary })),
+      recentSketches: state.pageFixes.length ? [] : state.sketches.slice(-8).map(({ id, pageId, summary }) => ({ id, pageId, summary })),
+      pageFixes: pendingPageJobs(state).map(({ name, pageId, sketches }) => ({ name, pageId, hasImages: sketches.length > 0 })),
       research: researchStatus(state), nextFixName: nextFixName(state),
     };
   }
 
-  function recordImageRead(session, sketchId) {
+  function recordImageRead(session, sketchId, childId) {
     const project = load(session);
-    const round = project.state.round;
+    const round = childId ? pageJobFor(project.state, childId) : project.state.round;
     if (!round?.sketches.includes(sketchId) || round.seen.includes(sketchId)) return;
     round.seen.push(sketchId);
     save(project);
   }
 
   return {
-    load, save, readView, teacherAction, commitSketch, describeSketch, recordReference, requestBoard, submitBrief,
-    setRules, proposeAssets, newDeck, editDeck, deckGet, renderDraft, status, recordImageRead, skillLibrary,
+    load, forAgent, settlePageFix, save, readView, pptxSource, teacherAction, commitSketch, describeSketch, recordReference, requestBoard, submitBrief,
+    setRules, proposeAssets, requestAssetQuestion, newDeck, editDeck, deckGet, renderDraft, status, recordImageRead, skillLibrary,
     stage: p => phase(p.state, p.deck),
+    pageContext: (p, args) => pageContext(p, toolSlide(p, args), args),
+    patchPage,
+    verifyPage: (p, args, exec) => verifyPage(p, toolSlide(p, args), args, id => readAsset(p, id), exec?.signal),
     skillsForAgent(project, { includeAvailable = false, offset = 0 } = {}) {
       requireThat(typeof includeAvailable === 'boolean' && Number.isSafeInteger(offset) && offset >= 0,
         'BAD_ARGS', '技能库的筛选或起始位置无效。');

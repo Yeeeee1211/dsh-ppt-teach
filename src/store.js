@@ -94,6 +94,20 @@ export function createStore(outputDir) {
   return {
     path: (...parts) => locate(parts),
     read,
+    readChunk(parts, size, offset, limit) {
+      const file = locate(parts);
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      requireThat(stat?.isFile() && stat.size === size && Number.isSafeInteger(offset) && offset >= 0 && offset < size,
+        'BAD_FILE', '导出文件已移动或修改，请重新导出。');
+      const bytes = Buffer.alloc(Math.min(size - offset, limit));
+      const fd = fs.openSync(file, 'r');
+      try {
+        requireThat(fs.readSync(fd, bytes, 0, bytes.length, offset) === bytes.length, 'BAD_FILE', '导出文件读取不完整。');
+        return bytes;
+      } finally {
+        fs.closeSync(fd);
+      }
+    },
     write,
     readText(parts, maxBytes) { return read(parts, maxBytes)?.toString('utf8'); },
     readJson(parts, maxBytes) {

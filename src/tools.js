@@ -2,6 +2,9 @@ import { isRecord, PptError, requireThat } from './store.js';
 import { LAYOUTS, THEMES } from './deck.js';
 import { CODE_PARTS } from './html-slide.js';
 import { admitSubagent, roleOf } from './research.js';
+import { isPageFixName } from './page-fixes.js';
+import { inAssetReview } from './asset-review.js';
+import { PAGE_CONTEXT_BYTES } from './page-tools.js';
 
 const MAX_OUTPUT = 8192;
 const str = description => ({ type: 'string', description });
@@ -38,6 +41,18 @@ const slide = object({
   sourceSketch: str('当前会话中的草图编号，未引用时用空字符串'),
   assetId: str('image-text 版式使用的已通过 SVG 编号'),
   elements: list(element, '按叠放顺序填写自由布局元素。填写后用元素渲染页面。'),
+  pptx: object({
+    states: list(object({
+      id: str('本页唯一编号。首项是初始题面。'),
+      steps: list(object({ click: str('本页可见按钮的唯一 CSS 选择器') }, ['click']), '从初始页面依次点击，首项为空。'),
+      ready: object({ selector: str('等待此元素可见'), text: str('可选，等待该元素文字精确匹配') }, ['selector']),
+    }, ['id']), '最多 20 个状态。只有分步淡入时可省略，默认 main。'),
+    links: list(object({ from: str('起点编号'), target: str('按钮的唯一 CSS 选择器'), to: str('终点编号，重置指向首项') },
+      ['from', 'target', 'to']), '状态间的按钮跳转，最多 160 项。'),
+    builds: list(object({ state: str('状态编号，默认首项'), items: str('按 DOM 顺序匹配可见文字块的 CSS 选择器'),
+      effect: choice(['fade'], '淡入'), trigger: choice(['click', 'auto'], '每次点击揭示一项，或自动逐项出现'),
+      intervalMs: integer('自动淡入间隔，100 至 3000 毫秒') }, ['items']), '原生分步淡入。'),
+  }),
   presentation: object({
     html: str('html 版式的正文片段。画面为 1280×720。用 {{asset:素材编号}} 替换已通过 SVG 的图片地址。'),
     css: str('可选的原生 CSS，包含布局和动效。'),
@@ -50,10 +65,11 @@ const slide = object({
   }, ['html']),
 }, ['layout']);
 
-function bounded(value) {
-  if (Buffer.byteLength(JSON.stringify(value)) <= MAX_OUTPUT) return value;
+function bounded(value, limit = MAX_OUTPUT) {
+  if (Buffer.byteLength(JSON.stringify(value)) <= limit) return value;
   return { ok: true, truncated: true, path: value.path ?? null, deckId: value.deckId ?? null,
-    note: '结果超过 8 KiB。请使用分页参数、按页读取，或读取同项目文件。',
+    ...(value.pageFixes?.length ? { pageFixes: value.pageFixes } : {}),
+    note: '结果超过 ' + (limit / 1024) + ' KiB。请使用分页参数或按页读取。',
     ...(value.image ? { image: value.image, sketchId: value.sketchId, nextRegionOffset: value.nextRegionOffset } : {}) };
 }
 
@@ -84,6 +100,10 @@ function resultContent(_args, value) {
 
 export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials, research) {
   const duringSkillSearch = agent => agent === rootFor(agent) && Boolean(skillSearch?.phase(agent.session));
+  const pageFields = {
+    slideId: str('目标页面编号。单页修复子任务可省略，其余必填。'),
+    expectedPageRevision: integer('当前 pageRevision，局部替换必填。'),
+  };
   const definitions = [
     ['ppt_workflow_status', '查看课件阶段、参考资料、素材审核进度、课件编号和本轮审阅意见。',
       object({ assetOffset: integer('素材列表起始位置，默认 0') }),
@@ -134,6 +154,12 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
         }, ['name', 'svg']), '本轮 SVG 素材'),
       }, ['assets']),
       project.proposeAssets],
+    ['ppt_asset_question', '对退回的 SVG 有疑问时，在该图下展示问题。提问后可继续处理其他图，教师回答后会自动通知你。',
+      object({
+        assetId: str('状态为 revise 的 SVG 素材编号'),
+        question: str('一个具体问题，最多 300 字'),
+        options: list(str('不超过 200 字的选项'), '可选，至多 4 项。教师也可自由回答。'),
+      }, ['assetId', 'question']), project.requestAssetQuestion, agent => agent === rootFor(agent)],
     ['ppt_asset_get', '找到已通过的会话素材文件。',
       object({ assetId: str('已通过的素材编号') }, ['assetId']),
       project.assetForAgent],
@@ -147,7 +173,7 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
         const { image, ...meta } = data;
         await ctx.attachments.readImage(image, exec.signal);
         exec.signal?.throwIfAborted();
-        project.recordImageRead(p.session, data.sketchId);
+        project.recordImageRead(p.session, data.sketchId, p.pageFix?.childId);
         return { ...meta, image };
       }],
     ['ppt_deck_create', '创建一套课件，返回文件路径和页数。',
@@ -164,6 +190,20 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
         expectedPageRevision: integer('修改审阅稿时必填，取当前页版本'),
       }, ['deckId', 'action']),
       project.editDeck],
+    ['ppt_page_context', '读取一页的最新内容、版本和本次意见，包含本人暂存的修改。单页子任务直接传空对象。',
+      object({ ...pageFields, part: choice([...CODE_PARTS, 'notes', 'pptx', 'elements'], '只读指定部分。长页先返回 parts。'),
+        offset: integer('同一 part 上次返回的 nextOffset') }), project.pageContext],
+    ['ppt_page_patch', '依次精确替换本页 HTML、CSS 或 JS，原文必须唯一匹配。整批成功才更新一次，保留备注与 PPTX 设置。',
+      object({ ...pageFields, changes: list(object({
+        part: choice(CODE_PARTS, '源码部分'), old: str('唯一的非空原文，含必要上下文'), new: str('替换文字，可为空'),
+      }, ['part', 'old', 'new']), '最多 32 处，按顺序匹配') }, ['expectedPageRevision', 'changes']), project.patchPage],
+    ['ppt_page_verify', '离线检查最新单页的文字溢出、疑似遮挡和脚本报错。可点击一个元素并分时截图，返回本地 PNG 路径。仅报告。',
+      object({ ...pageFields,
+        checks: list(choice(['overflow', 'overlap', 'console_error'], '检查项'), '默认全部'),
+        interaction: object({ click: str('只匹配一个可见元素的 CSS 选择器'),
+          waitBeforeMs: integer('可等入场动画结束再点击，0 至 3000 毫秒'),
+          captureMs: list(integer('从点击或载入起算的毫秒数'), '升序，0 至 5000，最多 5 张。不传则不保存截图。') }),
+      }), project.verifyPage],
     ['ppt_deck_get', '读取课件目录、指定页面或分页的页面源码。',
       object({ deckId: deckKey, slideId: slideKey, elementOffset: integer('自由布局元素的起始位置'),
         sourcePart: choice(CODE_PARTS, '代码页的源码类型'), sourceOffset: integer('该源码的字符起始位置，默认 0') }, ['deckId']),
@@ -199,7 +239,8 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
           requireThat(root && isPptRoot(root) && available(exec.agent, root), 'PPT_MODE', '这个工具不适用于当前会话或任务。');
           requireThat(isRecord(args), 'BAD_ARGS', '请提供正确的工具参数。');
           exec.signal?.throwIfAborted();
-          return bounded({ ok: true, ...await handle(root, args, exec) });
+          return bounded({ ok: true, ...await handle(root, args, exec) },
+            name === 'ppt_page_context' ? PAGE_CONTEXT_BYTES : MAX_OUTPUT);
         } catch (error) {
           if (exec.signal?.aborted) throw error;
           if (!(error instanceof PptError)) ctx.logger.warn('dsh-ppt ' + name + ': ' + String(error.message ?? error));
@@ -217,8 +258,9 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
   const searchTools = new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_skill_find', 'ppt_skill_source', 'ppt_skill_propose']);
   // Named PPT sub-agents see only their part of the workflow. Other sub-agents keep the full set.
   const roleTools = {
-    research: new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_research_fetch', 'ppt_research_report']),
+    research: new Set(['ppt_workflow_status', 'ppt_research_fetch', 'ppt_research_report']),
     fix: new Set(['ppt_workflow_status', 'ppt_skills_list', 'ppt_skill_read', 'ppt_deck_get', 'ppt_deck_edit',
+      'ppt_page_context', 'ppt_page_patch', 'ppt_page_verify',
       'ppt_sketch_read', 'ppt_asset_get', 'ppt_material_list', 'ppt_material_read']),
   };
   const researchOnly = new Set(['ppt_research_fetch', 'ppt_research_report']);
@@ -229,7 +271,15 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
     return !researchOnly.has(name) && general();
   };
   for (const [name, description, parameters, handle, visible] of definitions) {
-    register([name, description, parameters, (root, args, exec) => handle(project.load(root.session), args, exec)],
+    register([name, description, parameters, (root, args, exec) => {
+      const p = project.forAgent(root.session, exec.agent === root ? undefined : exec.agent.id);
+      if (exec.agent !== root && isPageFixName(research?.nameOf?.(exec.agent))) {
+        requireThat(p.pageFix, 'PPT_STAGE', '这次单页修复已结束。');
+      } else if (exec.agent !== root && research?.roleOf(exec.agent) === 'fix') {
+        p.batchFix = true;
+      }
+      return handle(p, args, exec);
+    }],
       (agent, root) => available(name, agent, root, () => pptWorkflow(root)
         && (searchTools.has(name) || !skillSearch?.phase(root.session)) && (!visible || visible(agent))));
   }
@@ -245,72 +295,43 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
   }
 }
 
-// Only the root starts the named search and fix sub-agents, one of each at a time.
+// Page repairs need a reserved assignment. Bulk revision retains its single worker.
 export function guardSubagents(ctx, project, rootFor, isPptRoot) {
   ctx.effect(() => ctx.tools.guard(call => {
     if (call.name !== 'subagent' && call.name !== 'subagent_fork') return;
     const role = roleOf(call.arguments?.name);
-    if (!role) return;
     const root = rootFor(call.agent);
     if (!isPptRoot(root)) return;
+    const current = project.load(root.session, { initialize: false });
+    if (!role) return current.state.pageFixes.length ? '单页修复请使用已分配的子 Agent 名称。' : undefined;
     if (call.name === 'subagent_fork') return '搜索和修改子 Agent 需要独立上下文，请用 subagent 工具启动。';
     if (call.agent !== root) return '只有主 Agent 可以启动 PPT 搜索或修改子 Agent。';
-    const current = project.load(root.session, { initialize: false });
-    return admitSubagent(current.state, project.stage(current), role);
+    if (call.arguments.reasoning_effort !== undefined && (!call.arguments.provider || !call.arguments.model)) {
+      return '指定 reasoning_effort 时请同时填写 provider 和 model，用 list_subagent_models 查询该模型支持的推理强度。';
+    }
+    return admitSubagent(current.state, project.stage(current), role, Date.now(), call.arguments.name);
   }));
 }
 
-// One blocking question at a time. The native question renderer handles the reply.
+// A native composer takeover during SVG review can leave the desktop unresponsive.
 export function guardQuestions(ctx, project, rootFor, isPptRoot, skillSearch, extraction) {
   ctx.effect(() => ctx.tools.guard(call => {
-    if (call.name !== 'ask_user_question') return;
+    if (call.name !== 'ask_user_question' && call.name !== 'ppt_material_recommend') return;
     const root = rootFor(call.agent);
     if (!isPptRoot(root)) return;
     const sideTask = call.agent === root
       && Boolean(skillSearch?.phase(root.session) || extraction?.phase(root.session));
-    if (!sideTask && project.stage(project.load(root.session)) === 'materials') {
-      return '请先在对话中核对参考资料，并提示教师点击「资料已齐」。教师确认后再发原生提问卡。';
+    if (!sideTask) {
+      const current = project.load(root.session, { initialize: false });
+      if (inAssetReview(current.state)) {
+        return call.name === 'ppt_material_recommend'
+          ? '请在 SVG 审核完成后再发素材库推荐确认。'
+          : 'SVG 审核中请勿弹出原生提问卡。退回的图请用 ppt_asset_question 在图下提问，其他问题请直接在对话里询问并结束回复。';
+      }
+      if (call.name === 'ask_user_question' && project.stage(current) === 'materials') {
+        return '请先在对话中核对参考资料，并提示教师点击「资料已齐」。教师确认后再发原生提问卡。';
+      }
     }
     if (call.arguments?.questions?.length > 1) return 'PPT 模式请一次问教师一个简单、具体的问题。';
   }));
-}
-
-export function scopePlaywright(ctx, rootFor, isPptRoot) {
-  const scopes = new Map();
-
-  function restrict(agent) {
-    return agent.ctx.inject(['tools'], scoped => {
-      const denied = new Set();
-      function restrictNewTools() {
-        const names = scoped.tools.definitions().map(tool => tool.name)
-          .filter(name => name.startsWith('mcp__playwright__') && !denied.has(name));
-        if (!names.length) return;
-        for (const name of names) denied.add(name);
-        scoped.tools.restrict({ deny: names });
-      }
-      // A restriction survives a reconnect under the same tool name.
-      scoped.on('tools/change', restrictNewTools);
-      restrictNewTools();
-    }).dispose;
-  }
-
-  function update(agent) {
-    if (!agent) return;
-    if (isPptRoot(rootFor(agent))) {
-      if (!scopes.has(agent)) scopes.set(agent, restrict(agent));
-    } else {
-      const dispose = scopes.get(agent);
-      scopes.delete(agent);
-      return dispose?.();
-    }
-  }
-
-  ctx.on('agent/created', ({ agent }) => update(agent));
-  ctx.on('agent-preset/selected', sessionId => update(ctx.agents.get(sessionId)));
-  ctx.on('agent/disposed', ({ agent }) => { scopes.delete(agent); });
-  ctx.effect(() => async () => {
-    const disposers = [...scopes.values()];
-    scopes.clear();
-    await Promise.all(disposers.map(dispose => dispose()));
-  });
 }

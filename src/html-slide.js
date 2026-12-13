@@ -6,6 +6,12 @@ export const MAX_CODE_BYTES = 256 * 1024;
 export const createPageNonce = () => randomBytes(18).toString('base64');
 const ASSET_TOKEN = /\{\{asset:([^{}]*)\}\}/g;
 
+export function* referencedAssets(presentation) {
+  for (const part of CODE_PARTS) {
+    for (const [, id] of presentation[part].matchAll(ASSET_TOKEN)) yield id;
+  }
+}
+
 export function validatePresentation(value, approvedAssets) {
   requireThat(isRecord(value) && typeof value.html === 'string' && value.html.trim(), 'BAD_HTML', 'HTML 页面需要有内容。');
   const parts = CODE_PARTS.map(key => value[key] ?? '');
@@ -13,13 +19,12 @@ export function validatePresentation(value, approvedAssets) {
     && parts.reduce((total, part) => total + Buffer.byteLength(part), 0) <= MAX_CODE_BYTES,
   'BAD_HTML', '单页 HTML、CSS 和 JavaScript 合计最多 256 KiB。请按教学内容分成多页。');
   let references = 0;
-  for (const part of parts) {
-    for (const [, id] of part.matchAll(ASSET_TOKEN)) {
-      requireThat(++references <= 36, 'BAD_HTML', '每页最多引用 36 处会话素材。');
-      requireThat(approvedAssets.has(id), 'ASSET_NOT_APPROVED', 'HTML 页面只能引用已通过的会话素材。');
-    }
+  const presentation = Object.fromEntries(CODE_PARTS.map((key, index) => [key, parts[index]]));
+  for (const id of referencedAssets(presentation)) {
+    requireThat(++references <= 36, 'BAD_HTML', '每页最多引用 36 处会话素材。');
+    requireThat(approvedAssets.has(id), 'ASSET_NOT_APPROVED', 'HTML 页面只能引用已通过的会话素材。');
   }
-  return Object.fromEntries(CODE_PARTS.map((key, index) => [key, parts[index]]));
+  return presentation;
 }
 
 // Serialized into the sandboxed page. Only captured image bytes return to the review UI.
@@ -114,6 +119,12 @@ function listenForSlideKeys() {
   const keys = ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'n'];
   window.addEventListener('keydown', event => {
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (key === 'p' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
+      && event.isTrusted && navigator.userActivation?.isActive) {
+      event.preventDefault();
+      window.parent.postMessage({ type: 'dsh-ppt-slide-key', key: 'print' }, '*');
+      return;
+    }
     const field = event.target;
     if (!keys.includes(key) || event.altKey || event.ctrlKey || event.metaKey
       || field.isContentEditable || field.closest?.('textarea,input,select,[role="slider"],[role="listbox"]')
@@ -147,15 +158,29 @@ function mountPage(page, afterMount) {
   }
 }
 
-export function renderSlideDocument(presentation, readAsset, { preview = false, nonce = createPageNonce() } = {}) {
+const base = '*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}body{background:#fff;color:#121b29;font:24px system-ui,sans-serif}';
+
+function resolvePresentation(presentation, readAsset, parts) {
   const assets = new Map();
-  const code = Object.fromEntries(CODE_PARTS.map(key => [key, presentation[key].replace(ASSET_TOKEN, (_, id) => {
+  // Some existing decks put a token directly inside the image container.
+  // Keep URL substitutions in attributes, CSS and scripts unchanged.
+  const html = presentation.html.replace(/(<(div|figure|span|p)\b[^<>]*>\s*)(\{\{asset:[^{}]+\}\})(?=\s*<\/\2\s*>)/gi,
+    '$1<img alt="" src="$3">');
+  return Object.fromEntries(parts.map(key => [key, (key === 'html' ? html : presentation[key]).replace(ASSET_TOKEN, (_, id) => {
     if (!assets.has(id)) assets.set(id, 'data:image/svg+xml;base64,' + Buffer.from(readAsset(id)).toString('base64'));
     return assets.get(id);
   })]));
+}
+
+export function slideThumbnailSource(presentation, readAsset) {
+  const { html, css } = resolvePresentation(presentation, readAsset, ['html', 'css']);
+  return { html, css: base + '\n' + css, scripted: Boolean(presentation.javascript.trim()) };
+}
+
+export function renderSlideDocument(presentation, readAsset, { preview = false, nonce = createPageNonce() } = {}) {
+  const code = resolvePresentation(presentation, readAsset, CODE_PARTS);
   const content = JSON.stringify(code).replaceAll('<', '\\u003c');
   const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'`;
-  const base = '*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}body{background:#fff;color:#121b29;font:24px system-ui,sans-serif}';
   const afterMount = preview ? listenForCapture : listenForSlideKeys;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${base}</style></head><body><script nonce="${nonce}">(${mountPage.toString()})(${content},${afterMount.toString()});</script></body></html>`;
 }
