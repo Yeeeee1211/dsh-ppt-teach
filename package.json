@@ -1,8 +1,12 @@
 {
   "name": "@local/dsh-ppt",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "pptx:browser": "playwright-core install --only-shell chromium"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -33,5 +37,20 @@
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "2.3.0"
+    }
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "jszip": "3.10.1",
+    "playwright-core": "1.58.2",
+    "pptxgenjs": "4.0.1"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   }
 }

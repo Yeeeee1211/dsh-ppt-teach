@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { isRecord, PptError, requireThat, textField } from './store.js';
+import { bindPageFix, failPageFix, isPageFixName, pageJobFor, pendingPageJobs } from './page-fixes.js';
 
 export const RESEARCH_BUDGET_MS = 8 * 60 * 1000;
 const HARD_STOP_MS = 10 * 60 * 1000;
@@ -189,12 +190,13 @@ export function normalizeSubagentState(state) {
   if (!Number.isSafeInteger(state.research.count)) state.research.count = 0;
   if (!Array.isArray(state.research.runs)) state.research.runs = [];
   if (!Array.isArray(state.fixRuns)) state.fixRuns = [];
+  if (!Array.isArray(state.pageFixes)) state.pageFixes = [];
   if (!Number.isSafeInteger(state.fixCount)) state.fixCount = 0;
   return state;
 }
 
 export function subagentDraftState() {
-  return { research: emptyResearch(), fixRuns: [], fixCount: 0 };
+  return { research: emptyResearch(), fixRuns: [], fixCount: 0, pageFixes: [] };
 }
 
 const age = (run, now) => now - Date.parse(run.startedAt);
@@ -229,7 +231,12 @@ export function startRun(state, role, child, now = Date.now(), roundId = null) {
   }
   state.fixCount += 1;
   const run = { childId: child.id, name: child.name, roundId, startedAt, status: 'running' };
-  state.fixRuns = [...state.fixRuns, run].slice(-KEEP_RUNS);
+  state.fixRuns.push(run);
+  // A slow page can outlive many quick repairs. Never evict a live assignment.
+  if (state.fixRuns.length > KEEP_RUNS) {
+    const old = state.fixRuns.findIndex(item => item.status !== 'running');
+    if (old >= 0) state.fixRuns.splice(old, 1);
+  }
   return run;
 }
 
@@ -248,7 +255,7 @@ export function finishRun(state, childId, stopReason, now = Date.now()) {
 export function reconcileRuns(state, isLive, now = Date.now()) {
   let changed = false;
   for (const run of [...state.research.runs, ...state.fixRuns]) {
-    const stale = age(run, now) >= (state.research.runs.includes(run) ? RESEARCH_STALE_MS : FIX_STALE_MS);
+    const stale = !run.pageId && age(run, now) >= (state.research.runs.includes(run) ? RESEARCH_STALE_MS : FIX_STALE_MS);
     if (run.status === 'running' && (stale || !isLive(run.childId))) {
       run.status = 'interrupted';
       run.finishedAt = new Date(now).toISOString();
@@ -259,12 +266,16 @@ export function reconcileRuns(state, isLive, now = Date.now()) {
 }
 
 /** Decide whether the root may start a PPT sub-agent now. Returns a denial reason. */
-export function admitSubagent(state, stage, role, now = Date.now()) {
+export function admitSubagent(state, stage, role, now = Date.now(), name) {
   if (role === 'research') {
     if (!state.research.enabled) return '老师已关闭「启动搜索子Agent」。不要启动搜索，继续当前流程。';
     if (stage === 'materials') return '请等教师确认「资料已齐」后再启动搜索子 Agent。';
     if (liveResearch(state, now)) return '已有搜索子 Agent 在运行。请等待它的结果。';
     return undefined;
+  }
+  if (state.pageFixes?.length || isPageFixName(name)) {
+    if (stage === 'review' && pendingPageJobs(state).some(job => job.name === name)) return;
+    return '只能按 ppt_workflow_status 的 pageFixes 启动指定的单页修复任务。';
   }
   if (stage !== 'revision') return '修改子 Agent 只在教师提交本轮审阅后使用。';
   if (liveFix(state, now)) return '本轮已有修改子 Agent 在运行。请用 wait_agent 等它完成。';
@@ -355,7 +366,7 @@ export function buildReport(run, args, fileOf, now = Date.now()) {
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 /** Sub-agent lifecycle, team board entries, the 10-minute stop and the two research tools. */
-export function createResearch({ ctx, project, rootFor, isPptRoot, download = downloadPublic }) {
+export function createResearch({ ctx, project, rootFor, isPptRoot, pageFixes, download = downloadPublic }) {
   const timers = new Map();
   const tasks = new Map();
   const reserved = new Map();
@@ -405,7 +416,8 @@ export function createResearch({ ctx, project, rootFor, isPptRoot, download = do
     if (!ctx.agentTeams?.isEnabled(root)) return;
     const task = await ctx.agentTeams.createTask(root, role === 'research'
       ? { subject: '联网检索同主题课件', description: '搜索子 Agent ' + run.name + '：检索同主题公开课件、教案和视觉设计参考，报告保存在项目 research/' + run.id + '/。' }
-      : { subject: '修改本轮审阅页面', description: '修改子 Agent ' + run.name + '：按教师本轮审阅意见逐页修改。' });
+      : { subject: run.pageId ? '修复第 ' + run.pageNumber + ' 页' : '修改本轮审阅页面',
+        description: run.name + (run.pageId ? ' 只处理本页意见。' : ' 按教师本轮审阅意见逐页修改。') });
     const current = project.load(root.session, { initialize: false });
     const saved = findRun(current.state, child.id);
     if (saved) {
@@ -449,7 +461,21 @@ export function createResearch({ ctx, project, rootFor, isPptRoot, download = do
     if (!root || !role) return;
     const current = project.load(root.session, { initialize: false });
     const before = findRun(current.state, child.id);
-    const run = startRun(current.state, role, { id: child.id, name: nameOf(child) }, Date.now(), current.state.round?.id ?? null);
+    const member = { id: child.id, name: nameOf(child) };
+    let job;
+    if (role === 'fix' && !before && (isPageFixName(member.name) || current.state.pageFixes.length)) {
+      job = bindPageFix(current.state, member);
+      if (!job) {
+        ctx.subagents.interrupt(child.id, { kind: 'ancestor', agent: root });
+        return;
+      }
+    }
+    const run = startRun(current.state, role, member, Date.now(), current.state.round?.id ?? null);
+    if (job) {
+      run.pageId = job.pageId;
+      run.pageNumber = current.deck.slides.findIndex(slide => slide.id === job.pageId) + 1;
+      pageFixes.started(root.session, job);
+    }
     if (!before) project.save(current);
     if (role === 'research') scheduleStop(root, run);
     if (!tasks.has(child.id)) tasks.set(child.id, quiet(openTask(root, child, role, run)));
@@ -460,7 +486,21 @@ export function createResearch({ ctx, project, rootFor, isPptRoot, download = do
     const run = finishRun(current.state, childId, stopReason);
     stopTimer(childId);
     if (!run) return;
+    const job = pageJobFor(current.state, childId);
+    if (job) {
+      let published = false;
+      try {
+        published = project.settlePageFix(current, job, run.status === 'done');
+      } catch (error) {
+        ctx.logger.warn('dsh-ppt page publish: ' + String(error?.message ?? error));
+      }
+      if (!published) {
+        if (run.status === 'done') run.status = 'failed';
+        failPageFix(job);
+      }
+    }
     project.save(current);
+    if (current.state.pageFixes.length) pageFixes?.dispatch(root);
     const opened = tasks.get(childId) ?? Promise.resolve();
     tasks.delete(childId);
     void quiet(opened.then(() => {
@@ -484,7 +524,9 @@ export function createResearch({ ctx, project, rootFor, isPptRoot, download = do
 
   function reconcile(root) {
     const current = project.load(root.session, { initialize: false });
-    if (reconcileRuns(current.state, id => Boolean(ctx.agents.get(id)))) project.save(current);
+    const changed = reconcileRuns(current.state, id => Boolean(ctx.agents.get(id)));
+    if (pageFixes?.reconcile(current) || changed) project.save(current);
+    if (current.state.pageFixes.length) pageFixes?.dispatch(root);
     for (const run of current.state.research.runs) if (run.status === 'running') scheduleStop(root, run);
   }
 
@@ -586,7 +628,7 @@ export function createResearch({ ctx, project, rootFor, isPptRoot, download = do
   };
 
   return {
-    roleOf: roleOfAgent, fetchFile, writeReport, readReport, dispose,
+    roleOf: roleOfAgent, nameOf, fetchFile, writeReport, readReport, dispose,
     started: contained('subagent start', started), ended: contained('subagent end', ended),
     notified: contained('subagent notice', notified), reconcile: contained('subagent reconcile', reconcile),
   };

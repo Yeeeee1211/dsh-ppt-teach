@@ -98,6 +98,14 @@ window.__ModuleLoader__.load({
         "revise": "退回修改",
         "discard": "弃用",
         "revisePlaceholder": "告诉 DeepSeek 这张图想怎么改",
+        "editAssetFeedback": "补充修改意见",
+        "cancelAssetEdit": "取消编辑",
+        "resendAsset": "重新提交",
+        "assetReply": "你的回答",
+        "assetReplyHint": "可以直接回答，也可以选一项后补充说明",
+        "sendAssetReply": "提交回答",
+        "keepAssetFeedback": "按原意见继续",
+        "assetQuestions": "{n} 张图待回答",
         "emptySlides": "初版课件生成后，可在这里逐页审核。",
         "page": "第 {n} 页",
         "slideApproved": "已通过",
@@ -121,10 +129,20 @@ window.__ModuleLoader__.load({
         "roundInProgress": "DeepSeek 正在处理本轮意见。新版完成后可以继续审核。",
         "deckNote": "跨页备注",
         "deckNotePlaceholder": "写下需要应用到多页的意见",
-        "deckNoteScope": "整套课件意见会应用到所有页。修改未通过页时，只把备注交给这些页。",
+        "deckNoteScope": "跨页备注只随整套课件意见提交。",
         "submitAnnotated": "提交有批注的 {n} 页",
         "submitDeckFeedback": "提交整套课件意见（{n} 页）",
-        "reviseUnapproved": "开始修改全部未通过页（{n} 页）",
+        "fixPage": "修复当前页面",
+        "fixHint": "请先填写本页备注、圈画或重画草图",
+        "fix_queued": "排队中",
+        "fix_requested": "待分派",
+        "fix_running": "修复中",
+        "fix_failed": "未完成",
+        "fixMore": "追加意见已排队",
+        "fixRetry": "重试修复",
+        "fixDiscard": "撤回本次意见",
+        "fixPending": "待复审",
+        "fixBatchWait": "单页修复完成后可提交批量意见",
         "submitBoard": "提交草图",
         "boardSent": "已提交，修改后可再次提交",
         "pageNote": "本页备注",
@@ -165,6 +183,17 @@ window.__ModuleLoader__.load({
         "useSelected": "确认所选页面",
         "applyLater": "应用到后续修改",
         "download": "下载定稿 HTML",
+        "pptxExport": "导出 PPTX",
+        "pptxAgain": "重新导出",
+        "pptxStaticRetry": "改为导出静态 PPTX",
+        "pptxStill": "本次为静态版，完整互动请用 HTML。",
+        "pptxProgress": "导出中 {done}/{total}",
+        "pptxStarting": "正在准备 PPTX…",
+        "pptxDownload": "下载 PPTX",
+        "pptxBranches": "将增加 {count} 张隐藏分支页。放映时请点页内按钮，各分支文字需分别修改。",
+        "pptxStatic": "第 {pages} 页的脚本仅保留画面，完整互动请用 HTML。",
+        "pptxSummary": "共 {total} 张 · {text} 个文本框 · {animations} 个动画 · {buttons} 个跳转",
+        "pptxWarnings": "查看导出说明（{count}）",
         "copy": "复制文件路径",
         "copied": "路径已复制。",
         "exported": "定稿 HTML 已准备好。",
@@ -275,6 +304,14 @@ window.__ModuleLoader__.load({
         "revise": "Request changes",
         "discard": "Discard",
         "revisePlaceholder": "Describe the changes you want",
+        "editAssetFeedback": "Edit feedback",
+        "cancelAssetEdit": "Cancel edit",
+        "resendAsset": "Resubmit",
+        "assetReply": "Your answer",
+        "assetReplyHint": "Write an answer or add details to a choice",
+        "sendAssetReply": "Send answer",
+        "keepAssetFeedback": "Continue with the original feedback",
+        "assetQuestions": "{n} awaiting an answer",
         "emptySlides": "Review each slide here once the first draft is available.",
         "page": "Slide {n}",
         "slideApproved": "Approved",
@@ -298,10 +335,20 @@ window.__ModuleLoader__.load({
         "roundInProgress": "DeepSeek is working through your feedback. You can review the new version when it is ready.",
         "deckNote": "Feedback across slides",
         "deckNotePlaceholder": "Write feedback that applies across slides",
-        "deckNoteScope": "Deck feedback applies to every slide. The unapproved-slides action sends these notes to unapproved slides only.",
+        "deckNoteScope": "Deck feedback is sent only when submitting the entire deck.",
         "submitAnnotated": "Submit {n} annotated slides",
         "submitDeckFeedback": "Submit deck feedback ({n} slides)",
-        "reviseUnapproved": "Revise all unapproved slides ({n})",
+        "fixPage": "Fix current slide",
+        "fixHint": "Add a slide note, annotation or sketch first",
+        "fix_queued": "Queued",
+        "fix_requested": "Assigning",
+        "fix_running": "Fixing",
+        "fix_failed": "Unfinished",
+        "fixMore": "Additional feedback queued",
+        "fixRetry": "Retry fix",
+        "fixDiscard": "Withdraw feedback",
+        "fixPending": "Recheck",
+        "fixBatchWait": "Submit batch feedback after slide fixes finish",
         "submitBoard": "Submit sketch",
         "boardSent": "Submitted. Edit to submit again",
         "pageNote": "Slide note",
@@ -342,6 +389,17 @@ window.__ModuleLoader__.load({
         "useSelected": "Confirm selected slides",
         "applyLater": "Apply to future revisions",
         "download": "Download final HTML",
+        "pptxExport": "Export PPTX",
+        "pptxAgain": "Export again",
+        "pptxStaticRetry": "Export static PPTX instead",
+        "pptxStill": "This is a static export. Open the HTML for full interaction.",
+        "pptxProgress": "Exporting {done}/{total}",
+        "pptxStarting": "Preparing PPTX…",
+        "pptxDownload": "Download PPTX",
+        "pptxBranches": "Adds {count} hidden slides. Use slide buttons in the show. Edit each branch separately.",
+        "pptxStatic": "Scripts on slides {pages} export as stills. Open the HTML for full interaction.",
+        "pptxSummary": "{total} slides · {text} text boxes · {animations} animations · {buttons} links",
+        "pptxWarnings": "Export notes ({count})",
         "copy": "Copy file path",
         "copied": "Path copied.",
         "exported": "The final HTML is ready.",
@@ -369,7 +427,9 @@ window.__ModuleLoader__.load({
     const dirty = value => Boolean(value && (value.strokes.length || value.regions.some(item => item.note.trim()) || value.note.trim()));
     const svgUrl = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     const ident = prefix => prefix + '-' + crypto.randomUUID().replaceAll('-', '');
-    const drawingKey = (page, mode) => (page ? page.id + '/' + page.revision : 'free/0') + '/' + mode;
+    const drawingKey = (page, mode) => (page ? page.id + '/' + (page.draftRevision ?? page.revision) : 'free/0') + '/' + mode;
+    const hasPicture = drawing => Boolean(drawing?.strokes.length || drawing?.regions.some(item => item.note.trim()));
+    const selectionKey = page => page.id + '/' + page.revision;
     const label = (t, key, values) => Object.entries(values).reduce((value, [name, replacement]) => value.replace('{' + name + '}', replacement), t(key));
     const emptyDraft = state => state?.phase === 'plain' && !state.draft.trim() && !state.attachmentIds.length;
 
@@ -955,6 +1015,35 @@ window.__ModuleLoader__.load({
         brief.status === 'revise' && brief.feedback && h('p', { className: 'dppt-muted' }, brief.feedback));
     }
 
+    function AssetFeedback({ t, asset, act, busy }) {
+      const pending = asset.question;
+      const [option, setOption] = useState(undefined);
+      const [note, setNote] = useState(pending ? '' : asset.feedback);
+      const [editing, setEditing] = useState(false);
+      const submit = () => act({ action: 'asset-review', id: asset.id, note,
+        ...(pending ? { decision: 'answer', questionId: pending.id, option } : { decision: 'revise' }) });
+      return h('div', { className: 'dppt-asset-feedback' },
+        !editing && h('p', { className: 'dppt-muted' }, asset.feedback || t('revise')),
+        asset.clarification && h('p', null, asset.clarification.question, ' · ', asset.clarification.answer),
+        pending && h('div', { className: 'dppt-asset-question', role: 'group', 'aria-label': pending.question },
+          h('strong', null, pending.question),
+          pending.options.map((text, index) => button(text, () => setOption(option === index ? undefined : index), {
+            key: index, 'aria-pressed': option === index, disabled: busy,
+          }))),
+        (pending || editing) && h('label', { className: 'dppt-field' }, t(pending ? 'assetReply' : 'feedback'),
+          h('textarea', { rows: 2, maxLength: 1000, value: note, disabled: busy,
+            placeholder: t(pending ? pending.options.length ? 'assetReplyHint' : 'assetReply' : 'revisePlaceholder'),
+            onChange: event => setNote(event.target.value) })),
+        h('div', { className: 'dppt-row' },
+          pending || editing ? button(t(pending ? 'sendAssetReply' : 'resendAsset'), submit, {
+            primary: true, disabled: busy || (option === undefined && !note.trim()),
+          }) : button(t('editAssetFeedback'), () => setEditing(true), { disabled: busy }),
+          pending && button(t('keepAssetFeedback'), () => act({ action: 'asset-review', id: asset.id,
+            decision: 'answer', questionId: pending.id, note: t('keepAssetFeedback') }), { disabled: busy }),
+          editing ? button(t('cancelAssetEdit'), () => { setNote(asset.feedback); setEditing(false); }, { disabled: busy })
+            : button(t('discard'), () => act({ action: 'asset-review', id: asset.id, decision: 'discard' }), { disabled: busy })));
+    }
+
     function AssetCard({ t, read, asset, act, busy }) {
       const result = useView(read, 'asset', asset.id);
       const [feedback, setFeedback] = useState('');
@@ -969,7 +1058,8 @@ window.__ModuleLoader__.load({
         setDecoded(null);
         result.retry();
       };
-      return h('article', { className: zoom ? 'dppt-asset dppt-zoom' : 'dppt-asset' },
+      return h('article', { className: zoom ? 'dppt-asset dppt-zoom' : 'dppt-asset',
+        'data-question': asset.question ? 'true' : undefined },
         h('div', { className: 'dppt-asset-head' },
           h('h4', { title: asset.name }, asset.name),
           (result.error || broken) && button(t('retry'), retry, { className: 'dppt-quiet' }),
@@ -988,14 +1078,14 @@ window.__ModuleLoader__.load({
             button(t('approve'), () => action('approve'), { primary: true, disabled: busy || !previewReady }),
             button(t('revise'), () => revise ? action('revise') : setRevise(true), { disabled: busy }),
             button(t('discard'), () => action('discard'), { disabled: busy }))),
-        asset.status === 'revise' && h(React.Fragment, null, h('p', { className: 'dppt-muted' }, asset.feedback || t('revise')),
-          button(t('discard'), () => action('discard'), { disabled: busy })));
+        asset.status === 'revise' && h(AssetFeedback, { key: asset.question?.id ?? asset.feedback, t, asset, act, busy }));
     }
 
     function Assets({ t, read, data, busy, act }) {
       if (!data.assets.length) return h('p', { className: 'dppt-muted' }, t('emptyAssets'));
+      const pending = data.assets.filter(asset => asset.status === 'pending' || asset.status === 'revise');
       const groups = [
-        ['pendingAssets', data.assets.filter(asset => asset.status === 'pending' || asset.status === 'revise')],
+        ['pendingAssets', [...pending.filter(asset => asset.question), ...pending.filter(asset => !asset.question)]],
         ['approvedAssets', data.assets.filter(asset => asset.status === 'approved')],
       ];
       return h(React.Fragment, null, groups.map(([title, assets]) => assets.length > 0 &&
@@ -1003,35 +1093,89 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dppt-assets' }, assets.map(asset => h(AssetCard, { key: asset.id, t, read, asset, busy, act }))))));
     }
 
-    function SlideTile({ t, read, page, active, selected, modified, onSelect, onToggle, disabled }) {
+    // Keep slide markup in an inert template. Only the resulting image URL is
+    // used in the dock. Scrolling the rail must never start more slide scripts.
+    function thumbnailUrl({ svg, html, css, scripted }) {
+      if (svg) return svgUrl(svg);
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const content = template.content;
+      for (const node of content.querySelectorAll('script,meta,base,link,iframe,frame,object,embed,portal,template,animate,animateTransform,animateMotion,set')) node.remove();
+      // A script-only canvas or empty mount point has no static frame to show.
+      if (scripted && !content.textContent.trim() && !content.querySelector('img,svg,image,math')) return null;
+      for (const node of content.querySelectorAll('*')) {
+        for (const attr of [...node.attributes]) {
+          if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
+        }
+      }
+      const doc = content.ownerDocument;
+      const root = doc.createElement('html');
+      root.lang = 'zh-CN';
+      const style = doc.createElement('style');
+      style.textContent = css + '\n*,*::before,*::after{animation:none!important;transition:none!important}';
+      const body = doc.createElement('body');
+      body.append(content);
+      root.append(style, body);
+      const markup = new XMLSerializer().serializeToString(root);
+      return svgUrl('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">'
+        + '<foreignObject width="1280" height="720">' + markup + '</foreignObject></svg>');
+    }
+
+    function SlideTile({ t, read, page, liveFrame, active, selected, modified, onSelect, onToggle, disabled }) {
       const tile = useRef(null);
       const [seen, setSeen] = useState(false);
       useEffect(() => {
-        if (!tile.current || seen || page.interactive) return;
+        if (!tile.current || seen) return;
+        if (typeof IntersectionObserver === 'undefined') { setSeen(true); return; }
         const observer = new IntersectionObserver(items => {
           if (items.some(item => item.isIntersecting)) setSeen(true);
         });
         observer.observe(tile.current);
         return () => observer.disconnect();
-      }, [seen, page.interactive]);
-      const result = useView(read, 'slide', page.id, page.revision, seen && !page.interactive);
-      const status = t(page.approved ? 'slideApproved' : 'slidePending');
+      }, [seen]);
+      const readThumbnail = useCallback(async (request, signal) => {
+        const value = await read(request, signal);
+        if (!signal.aborted) return thumbnailUrl(value);
+      }, [read]);
+      const result = useView(readThumbnail, 'thumbnail', page.id, page.revision, seen);
+      const [broken, setBroken] = useState(null);
+      const failed = result.error || (result.key && broken === result.key);
+      const [snapshot, setSnapshot] = useState(null);
+      const src = snapshot && snapshot.key === result.key ? snapshot.url : result.value;
+      useEffect(() => {
+        // Reuse the active sandbox once for pages whose content is drawn by JS.
+        if (src !== null || !liveFrame?.current) return;
+        let cancelled = false;
+        const frame = liveFrame.current;
+        const timer = setTimeout(async () => {
+          try {
+            const url = await captureFrame(frame, t);
+            if (!cancelled) setSnapshot({ key: result.key, url });
+          } catch { /* Keep the page title if the sandbox cannot supply an image. */ }
+        }, 200);
+        return () => { cancelled = true; clearTimeout(timer); };
+      }, [src, liveFrame, result.key, t]);
+      const recheck = !page.approved && page.draftRevision < page.revision;
+      const status = t(page.fix ? 'fix_' + page.fix.status : page.approved ? 'slideApproved' : recheck ? 'fixPending' : 'slidePending');
       return h('div', { className: 'dppt-slide-tile', ref: tile },
         button(h(React.Fragment, null,
           h('span', { className: 'dppt-slide-preview' },
-            page.interactive ? icon('play') : result.value?.svg && h('img', { src: svgUrl(result.value.svg), alt: '', draggable: false })),
+            src && !failed
+              ? h('img', { key: result.key, src, alt: '', draggable: false, onError: () => setBroken(result.key) })
+              : h('span', { className: 'dppt-slide-placeholder' }, page.title || label(t, 'page', { n: page.number }))),
           h('span', { className: 'dppt-slide-label' }, label(t, 'page', { n: page.number }),
             (page.approved || modified) && h('span', { className: page.approved && !modified ? 'dppt-complete' : 'dppt-muted' },
               icon(modified ? 'pen' : 'check')))),
-        onSelect, {
+        () => { if (failed) result.retry(); onSelect(); }, {
           className: 'dppt-slide-button', 'aria-pressed': active, 'data-review-status': page.approved ? 'approved' : 'pending',
           title: [page.title, status].filter(Boolean).join(' · '),
           'aria-label': [label(t, 'page', { n: page.number }), page.title, status, modified && t('showDraft')].filter(Boolean).join(' · '),
         }),
-        !page.approved && h('label', { className: 'dppt-slide-check' }, h('input', {
+        page.fix ? h('span', { className: 'dppt-slide-check', role: 'status' }, status)
+          : !page.approved && h('label', { className: 'dppt-slide-check' }, h('input', {
           type: 'checkbox', checked: selected, disabled, onChange: onToggle,
           'aria-label': t('selectPage') + ' ' + page.number,
-        }), t('selectPage')));
+        }), recheck ? status : t('selectPage')));
     }
 
     function RuleScope({ t, data, act, disabled, modified, wholeDeckNote }) {
@@ -1061,7 +1205,86 @@ window.__ModuleLoader__.load({
           button(t('applyLater'), () => act({ action: 'rule-scope', id: rule.id, pages: [] }), { disabled })));
     }
 
-    function FinalDownload({ t, read, file, report }) {
+    function PptxDownload({ t, read, deck, plan, act, busy, report }) {
+      const [job, setJob] = useState({ status: 'idle' });
+      const [attempt, setAttempt] = useState(0);
+      const [fetching, setFetching] = useState(false);
+      const transfer = useRef(null);
+      const { id: deckId, revision } = deck;
+      useEffect(() => {
+        const controller = new AbortController();
+        let timer;
+        async function poll() {
+          try {
+            const info = await read({ kind: 'pptx-status', deckId, revision }, controller.signal);
+            if (controller.signal.aborted) return;
+            setJob(info);
+            if (info.status === 'running') timer = setTimeout(poll, 1000);
+          } catch (error) {
+            if (!controller.signal.aborted) setJob({ status: 'failed', message: error.message });
+          }
+        }
+        poll();
+        return () => {
+          controller.abort();
+          clearTimeout(timer);
+          transfer.current?.abort();
+        };
+      }, [read, deckId, revision, attempt]);
+      async function start(staticOnly = false) {
+        await act({ action: 'export-pptx', deckId, revision, staticOnly });
+        setAttempt(value => value + 1);
+      }
+      async function download() {
+        const controller = new AbortController();
+        transfer.current = controller;
+        setFetching(true);
+        try {
+          const parts = [];
+          for (let index = 0; index < job.count; index++) {
+            const chunk = await read({ kind: 'pptx-chunk', id: job.id, deckId, revision, index }, controller.signal);
+            if (controller.signal.aborted) return;
+            parts.push(Uint8Array.from(atob(chunk.data), c => c.charCodeAt(0)));
+          }
+          const url = URL.createObjectURL(new Blob(parts, { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }));
+          const link = document.createElement('a');
+          link.download = job.name;
+          link.href = url;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        } catch (error) {
+          if (!controller.signal.aborted) report(error.message || t('viewFailed'));
+        } finally {
+          if (!controller.signal.aborted) setFetching(false);
+        }
+      }
+      const running = job.status === 'running';
+      const done = job.status === 'done';
+      const summary = job.summary;
+      return h('div', { className: 'dppt-pptx' },
+        h('div', { className: 'dppt-row' },
+          done && button(t(fetching ? 'pptxStarting' : 'pptxDownload'), download, { disabled: fetching, primary: true, glyph: 'download' }),
+          done && button(t('copy'), async () => {
+            try { await navigator.clipboard.writeText(job.file); report(t('copied')); }
+            catch { report(job.file); }
+          }, { glyph: 'copy', title: job.file, className: 'dppt-quiet' }),
+          running ? h('span', { role: 'status' }, job.progress
+            ? label(t, 'pptxProgress', { done: job.progress.current, total: job.progress.total }) : t('pptxStarting'))
+            : button(t(job.status === 'idle' ? 'pptxExport' : 'pptxAgain'), () => start(), { disabled: busy || fetching }),
+          job.status === 'failed' && !job.staticOnly && button(t('pptxStaticRetry'), () => start(true), { disabled: busy })),
+        job.staticOnly ? h('p', { className: 'dppt-muted' }, t('pptxStill'))
+          : plan.extra > 0 && h('p', { className: 'dppt-muted' }, label(t, 'pptxBranches', { count: plan.extra })),
+        !done && plan.staticPages.length > 0 && h('p', { className: 'dppt-muted' }, label(t, 'pptxStatic', { pages: plan.staticPages.join(', ') })),
+        job.message && h('p', { role: 'alert' }, job.message),
+        done && h('p', { role: 'status', className: 'dppt-muted' }, label(t, 'pptxSummary', {
+          total: summary.total, text: summary.textBoxes, animations: summary.animations, buttons: summary.buttons,
+        })),
+        done && summary.warnings.length > 0 && h('details', null,
+          h('summary', null, label(t, 'pptxWarnings', { count: summary.warnings.length })),
+          summary.warnings.map(message => h('p', { key: message }, message))));
+    }
+
+    function FinalDownload({ t, read, file, report, deck, act, busy }) {
       const [download, setDownload] = useState(null);
       const [error, setError] = useState(false);
       useEffect(() => {
@@ -1087,7 +1310,8 @@ window.__ModuleLoader__.load({
             catch { report(file.path); }
           }, { className: 'dppt-quiet', glyph: 'copy', title: t('copy'), 'aria-label': t('copy') }),
           download && h('code', { title: file.path }, download.name)),
-        error && h('p', { className: 'dppt-muted', role: 'status' }, t('viewFailed')));
+        error && h('p', { className: 'dppt-muted', role: 'status' }, t('viewFailed')),
+        file.pptx && h(PptxDownload, { t, read, deck, plan: file.pptx, act, busy, report }));
     }
 
     function LiveSlide({ t, html, title, frame, ready, onReady, retry }) {
@@ -1162,7 +1386,7 @@ window.__ModuleLoader__.load({
       }, [page?.id, data.revision]);
       if (!page || (!deck.published && !data.reviewRound)) return h('p', { className: 'dppt-muted' }, t('emptySlides'));
       const key = drawingKey(page, mode);
-      const hasMarks = dirty(local.drawings[overlayKey]);
+      const hasMarks = hasPicture(local.drawings[overlayKey]);
       const frameReady = Boolean(cover.key && ready === cover.key);
       const canCapture = !page.interactive || hasMarks || mode === 'overlay' || mode === 'play' && frameReady;
       const revised = Boolean(data.reviewRound);
@@ -1171,8 +1395,9 @@ window.__ModuleLoader__.load({
         page, mode, key: drawingKey(page, mode), drawing: local.drawings[drawingKey(page, mode)],
       }))).filter(item => dirty(item.drawing));
       const modified = new Set(entries.map(item => item.page.id));
-      const selectable = pending.filter(item => !modified.has(item.id));
-      const toApprove = selectable.filter(item => selected.has(item.id));
+      const fixing = slides.some(item => item.fix);
+      const selectable = pending.filter(item => !item.fix && !modified.has(item.id));
+      const toApprove = selectable.filter(item => selected.has(selectionKey(item)));
       const allSelected = selectable.length > 0 && toApprove.length === selectable.length;
       const deckFeedback = Boolean(local.note.trim());
 
@@ -1180,9 +1405,13 @@ window.__ModuleLoader__.load({
         return perform(async () => {
           await act({ action: 'approve-pages', pages: pages.map(({ id, revision }) => ({ id, revision })) }, true);
           const passed = new Set(pages.map(item => item.id));
-          setSelected(current => new Set([...current].filter(id => !passed.has(id))));
+          setSelected(current => {
+            const next = new Set(current);
+            for (const item of pages) next.delete(selectionKey(item));
+            return next;
+          });
           if (!passed.has(page.id)) return;
-          const remaining = pending.filter(item => !passed.has(item.id));
+          const remaining = pending.filter(item => !passed.has(item.id) && !item.fix);
           const next = remaining.find(item => item.number > page.number) ?? remaining[0];
           setPageId(next?.id ?? page.id);
           if (next) {
@@ -1223,36 +1452,55 @@ window.__ModuleLoader__.load({
       }
 
       async function submit(scope) {
-        const submitted = scope === 'unapproved' ? entries.filter(item => !item.page.approved) : entries;
+        const single = scope === 'page';
+        const submitted = single ? entries.filter(item => item.page.id === page.id) : entries;
         const ids = [];
+        const notes = [];
         for (const item of submitted) {
-          const loadSource = item.mode !== 'overlay' ? null : async () => {
+          const textOnly = !hasPicture(item.drawing);
+          if (single && textOnly) {
+            notes.push(item.drawing.note.trim());
+            continue;
+          }
+          const loadSource = item.mode !== 'overlay' || textOnly ? null : async () => {
             const source = item.page.interactive ? await frameDraft(sessionId, item.key)
               : svgUrl((await read({ kind: 'slide', id: item.page.id, revision: item.page.revision })).svg);
             if (!source) throw new Error(label(t, 'captureMissing', { n: item.page.number }));
             return source;
           };
-          ids.push((await commit(item.drawing, item.mode, item.page, loadSource, item.key)).sketchId);
+          ids.push((await commit(item.drawing, textOnly ? 'board' : item.mode, item.page, loadSource, item.key)).sketchId);
         }
-        await act({ action: 'submit-review', deckRevision: deck.revision, scope, sketchIds: ids, note: local.note }, true);
+        const target = single ? { scope, pageId: page.id, pageRevision: page.revision, note: notes.join('\n') }
+          : { deckRevision: deck.revision, note: local.note };
+        await act({ action: 'submit-review', ...target, sketchIds: ids }, true);
         for (const item of submitted) writeDrawing(item.key, null);
-        writeNote('');
-        await Promise.allSettled(submitted.filter(item => item.page.interactive && item.mode === 'overlay')
+        if (single) {
+          setPageId(page.id);
+          setSelected(current => new Set([...current].filter(key => key !== selectionKey(page))));
+          setEditor(null);
+        } else writeNote('');
+        await Promise.allSettled(submitted.filter(item => item.page.interactive && item.mode === 'overlay' && hasPicture(item.drawing))
           .map(item => frameDraft(sessionId, item.key, null)));
       }
 
+      const overlay = local.drawings[overlayKey] ?? newDrawing();
+      const pageNote = h('label', { className: 'dppt-field' }, t('pageNote'),
+        h('textarea', {
+          rows: 2, maxLength: 2000, value: overlay.note, disabled: busy, placeholder: t('notePlaceholder'),
+          onChange: event => writeDrawing(overlayKey, { ...overlay, note: event.target.value }),
+        }));
       const deckNote = h('label', { className: 'dppt-field' }, t('deckNote'),
         h('textarea', {
           rows: 2, maxLength: 2500, value: local.note, disabled: busy, placeholder: t('deckNotePlaceholder'),
           onChange: event => writeNote(event.target.value),
         }),
-        deckFeedback && approved.length > 0 && pending.length > 0 && h('span', { className: 'dppt-field-hint' }, t('deckNoteScope')));
+        deckFeedback && h('span', { className: 'dppt-field-hint' }, t('deckNoteScope')));
 
       const pendingPage = h(React.Fragment, null,
         h('div', { className: 'dppt-row' },
           h('span', { className: 'dppt-muted', role: 'status' }, t(cover.error ? 'viewFailed' : 'overlayLoading')),
           cover.error && button(t('retry'), cover.retry)),
-        deckNote);
+        pageNote, deckNote);
       let pageView;
       if (revised) pageView = h('p', { className: 'dppt-muted', role: 'status' }, t('roundInProgress'));
       else if (mode === 'play') {
@@ -1260,7 +1508,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dppt-sheet' }, h(LiveSlide, {
             key: cover.key, t, html: cover.value.html, title: page.title || label(t, 'page', { n: page.number }), frame, ready: frameReady,
             onReady: () => setReady(cover.key), retry: cover.retry,
-          })), h('div', { className: 'dppt-editor-notes' }, deckNote)) : pendingPage;
+          })), h('div', { className: 'dppt-editor-notes' }, pageNote, deckNote)) : pendingPage;
       } else if (mode === 'overlay' && !page.interactive && !cover.value?.svg) pageView = pendingPage;
       else {
         const source = mode === 'overlay' ? page.interactive ? editor.image : svgUrl(cover.value.svg) : undefined;
@@ -1272,18 +1520,20 @@ window.__ModuleLoader__.load({
       }
 
       return h(React.Fragment, null,
-        data.ruleChange && h(RuleScope, { key: data.ruleChange.id, t, data, act, disabled: blocked, modified, wholeDeckNote: deckFeedback }),
+        data.ruleChange && h(RuleScope, { key: data.ruleChange.id, t, data, act, disabled: blocked || fixing, modified, wholeDeckNote: deckFeedback }),
         h('div', { className: 'dppt-review' },
           h('div', { className: 'dppt-slides', ref: slideRail, role: 'group', 'aria-label': t('reviewPages') }, [...pending, ...approved].map(item => h(SlideTile, {
-            key: item.id, t, read, page: item, active: item.id === page.id, selected: selected.has(item.id),
-            modified: modified.has(item.id), disabled: blocked || item.approved || modified.has(item.id),
+            key: item.id, t, read, page: item, active: item.id === page.id, selected: selected.has(selectionKey(item)),
+            liveFrame: item.id === page.id && mode === 'play' && frameReady ? frame : null,
+            modified: modified.has(item.id), disabled: blocked || item.approved || Boolean(item.fix) || modified.has(item.id),
             onSelect: () => {
               if (!busy && item.id !== page.id) { setPageId(item.id); setEditor(null); setReady(null); }
             },
             onToggle: () => setSelected(current => {
               const next = new Set(current);
-              if (next.has(item.id)) next.delete(item.id);
-              else next.add(item.id);
+              const key = selectionKey(item);
+              if (next.has(key)) next.delete(key);
+              else next.add(key);
               return next;
             }),
           }))),
@@ -1300,22 +1550,30 @@ window.__ModuleLoader__.load({
                 })),
               h('span', { className: pending.length === 0 ? 'dppt-complete' : 'dppt-muted', title: deck.title },
                 label(t, 'doneSlides', { done: approved.length, total: slides.length }))),
+            page.fix && h('div', { className: 'dppt-row', role: 'status' },
+              t('fix_' + page.fix.status), page.fix.more && t('fixMore'),
+              page.fix.status === 'failed' && h(React.Fragment, null,
+                button(t('fixRetry'), () => act({ action: 'retry-page-fix', id: page.fix.id }), { disabled: busy }),
+                button(t('fixDiscard'), () => act({ action: 'discard-page-fix', id: page.fix.id }), { disabled: busy }))),
             pageView)),
         (!revised || data.final) && h('div', { className: 'dppt-actions' },
-          data.final && h(FinalDownload, { key: deck.revision, t, read, file: data.final, report }),
+          data.final && h(FinalDownload, { key: deck.revision, t, read, file: data.final, report, deck, act, busy }),
           !revised && h('div', { className: 'dppt-row dppt-review-actions' },
             pending.length > 0 && h(React.Fragment, null,
               button(t('approvePage'), () => approve([page]), {
-                disabled: blocked || page.approved || modified.has(page.id) || page.interactive && !frameReady && mode !== 'overlay',
+                disabled: blocked || page.approved || Boolean(page.fix) || modified.has(page.id) || page.interactive && !frameReady && mode !== 'overlay',
               }),
               button(t(allSelected ? 'clearSelectedPages' : 'selectAllPending'),
-                () => setSelected(new Set(allSelected ? [] : selectable.map(item => item.id))),
+                () => setSelected(new Set(allSelected ? [] : selectable.map(selectionKey))),
                 { disabled: blocked || selectable.length === 0, title: pending.length > selectable.length ? t('selectAllPendingHint') : undefined }),
               button(t('approveSelected'), () => approve(toApprove), { disabled: blocked || toApprove.length === 0 })),
             button(label(t, deckFeedback ? 'submitDeckFeedback' : 'submitAnnotated', { n: deckFeedback ? slides.length : modified.size }),
-              () => perform(() => submit()), { disabled: blocked || (entries.length === 0 && !deckFeedback) }),
-            pending.length > 0 && button(label(t, 'reviseUnapproved', { n: pending.length }),
-              () => perform(() => submit('unapproved')), { primary: true, disabled: blocked }))));
+              () => perform(() => submit()), { disabled: blocked || fixing || (entries.length === 0 && !deckFeedback),
+                title: fixing ? t('fixBatchWait') : undefined }),
+            button(t('fixPage'), () => perform(() => submit('page')), {
+              primary: true, disabled: blocked || Boolean(data.ruleChange) || page.fix?.status === 'failed' || !modified.has(page.id),
+              title: modified.has(page.id) ? undefined : t('fixHint'),
+            }))));
     }
 
     function ResearchCard({ t, research, read }) {
@@ -1342,8 +1600,7 @@ window.__ModuleLoader__.load({
             report.error && button(t('retry'), report.retry))));
     }
 
-    function Panel({ t, sessionId, useProjection, useInput, inputActions, readView, runCommand }) {
-      const revision = useProjection('dsh-ppt');
+    function Panel({ t, sessionId, revision, useInput, inputActions, readView, runCommand }) {
       const canWake = useInput(emptyDraft);
       const wakeRef = useRef(canWake);
       wakeRef.current = canWake;
@@ -1390,13 +1647,14 @@ window.__ModuleLoader__.load({
         }, 100);
         return () => { clearTimeout(timer); controller.abort(); };
       }, [read, revision, resync]);
-      // The project file changes when a search finishes, which can come before the next Session event.
-      const searching = data?.research?.runs.at(-1)?.status === 'running';
+      // Child progress is saved before its completion notice reaches the root session.
+      const working = data?.research?.runs.at(-1)?.status === 'running'
+        || data?.deck?.slides.some(page => page.fix && page.fix.status !== 'failed');
       useEffect(() => {
-        if (!searching) return;
+        if (!working) return;
         const timer = setInterval(() => setResync(value => value + 1), 5000);
         return () => clearInterval(timer);
-      }, [searching]);
+      }, [working]);
       useEffect(() => {
         try { localStorage.setItem('dsh-ppt:v1:' + sessionId, JSON.stringify({ ...local, pendingText })); }
         catch { setError(t('draftStorage')); }
@@ -1477,7 +1735,7 @@ window.__ModuleLoader__.load({
       function act(request, nested = false) {
         const action = async () => {
           const result = await command('ppt-action', request);
-          setNotice(t('saved'));
+          if (request.action !== 'export-pptx') setNotice(t('saved'));
           if (result.wake && mounted.current) wake(result.wake);
           return result;
         };
@@ -1510,10 +1768,11 @@ window.__ModuleLoader__.load({
 
       const assets = data?.assets.filter(asset => asset.status === 'approved') ?? [];
       const pendingAssets = data?.assets.filter(asset => asset.status === 'pending' || asset.status === 'revise').length ?? 0;
+      const pendingQuestions = data?.assets.filter(asset => asset.question).length ?? 0;
       const needsAction = {
         materials: data?.stage === 'materials' && data.materials.length > 0,
         brief: data?.brief?.status === 'pending',
-        assets: data?.assets.some(asset => asset.status === 'pending'),
+        assets: pendingQuestions > 0 || data?.assets.some(asset => asset.status === 'pending'),
         materialLibrary: Boolean(data?.materialDraft),
         review: data?.stage === 'review' || data?.stage === 'rules',
         board: Boolean(data?.boardRequest),
@@ -1572,6 +1831,8 @@ window.__ModuleLoader__.load({
               tabButtons.current[tab]?.focus();
               setTab(null);
             }, { glyph: 'collapse', 'aria-controls': panelId }))),
+        pendingQuestions > 0 && tab !== 'assets' && h('div', { className: 'dppt-feedback', role: 'status' },
+          button(label(t, 'assetQuestions', { n: pendingQuestions }), () => setTab('assets'))),
         h(ResearchCard, { t, research: data?.research, read }),
         (error || viewError || fullscreenError || notice || pendingText) && h('div', { className: 'dppt-feedback' },
           (error || viewError) && h('div', { className: 'dppt-error', role: 'alert' },
@@ -1773,6 +2034,10 @@ window.__ModuleLoader__.load({
 
       .dppt .dppt-assets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr)); gap: 8px; margin-bottom: 8px; }
       .dppt .dppt-asset { min-width: 0; padding: 6px; border: 1px solid var(--dppt-edge); border-radius: 8px; }
+      .dppt .dppt-asset[data-question="true"] { grid-column: 1 / -1; border-color: var(--dppt-accent); }
+      .dppt .dppt-asset-feedback { overflow-wrap: anywhere; margin-top: 6px; }
+      .dppt .dppt-asset-question { display: grid; gap: 4px; }
+      .dppt .dppt-asset-question .dppt-button { justify-content: flex-start; text-align: start; white-space: normal; }
       .dppt .dppt-asset-preview { display: grid; place-items: center; min-height: 86px; border-radius: 5px; background: var(--dppt-tint); }
       .dppt .dppt-asset-preview p { margin: 6px; }
       .dppt .dppt-asset img {
@@ -1869,7 +2134,11 @@ window.__ModuleLoader__.load({
       }
       .dppt .dppt-slide-preview {
         display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
-        background: var(--dppt-tint); border-radius: 3px;
+        background: var(--dppt-tint); border-radius: 3px; contain: size;
+      }
+      .dppt .dppt-slide-placeholder {
+        max-width: 100%; padding: 3px; font-size: 10px; line-height: 1.3; text-align: center;
+        white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
       }
       .dppt .dppt-slide-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
       .dppt .dppt-slide-label, .dppt .dppt-slide-check { display: flex; align-items: center; gap: 3px; font-size: 10px; }
@@ -1890,6 +2159,10 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-secondary); font-size: 10px;
       }
       .dppt .dppt-export p { margin: 3px 0 0; }
+      .dppt .dppt-pptx { margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
+      .dppt .dppt-pptx .dppt-row { flex-wrap: wrap; }
+      .dppt .dppt-pptx details { max-height: 115px; overflow: auto; margin-top: 4px; }
+      .dppt .dppt-pptx summary { cursor: pointer; }
       .dppt .dppt-rules { margin-bottom: 8px; border: 1px solid var(--dppt-edge); padding: 7px; border-radius: 8px; }
       .dppt .dppt-rule-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 4px; margin: 5px 0; }
       .dppt .dppt-rule-options label { display: flex; align-items: baseline; gap: 4px; }
@@ -1995,8 +2268,7 @@ window.__ModuleLoader__.load({
     `;
 
     // Per-session switch beside the model picker. The host keeps the value in project.json.
-    function ResearchToggle({ t, sessionId, useProjection, readView, runCommand }) {
-      const revision = useProjection('dsh-ppt');
+    function ResearchToggle({ t, sessionId, revision, readView, runCommand }) {
       const [enabled, setEnabled] = useState(true);
       const [pending, setPending] = useState(false);
       const [failed, setFailed] = useState('');
@@ -2042,15 +2314,23 @@ window.__ModuleLoader__.load({
         };
         const runCommand = (sessionId, line, attachments) => ctx.remote.commands.execute(sessionId, line, attachments);
 
+        // A child inherits the preset, but only the root owns a project and teacher commands.
+        function usePptRoot({ sessionId, useProjection }) {
+          const preset = useProjection?.('agentPreset');
+          const view = useProjection?.('dsh-ppt');
+          return sessionId && preset === 'dsh-ppt' && view?.subagent === false ? view : null;
+        }
+
         function Dock(props) {
-          if (props.useProjection('agentPreset') !== 'dsh-ppt') return null;
-          return h(Panel, { ...props, key: props.sessionId, readView, runCommand });
+          const view = usePptRoot(props);
+          return view && h(Panel, { ...props, revision: view.revision, key: props.sessionId, readView, runCommand });
         }
 
         function Research(props) {
-          if (!props.sessionId || props.useProjection?.('agentPreset') !== 'dsh-ppt') return null;
+          const view = usePptRoot(props);
+          if (!view) return null;
           const t = props.t ?? (key => copy.zh[key] ?? key);
-          return h(ResearchToggle, { ...props, t, key: props.sessionId, readView, runCommand });
+          return h(ResearchToggle, { ...props, t, revision: view.revision, key: props.sessionId, readView, runCommand });
         }
 
         ctx.slots.inject('conversation.input.dock', () =>

@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { createProjects } from './src/project.js';
+import { createPptxJobs } from './src/pptx/jobs.js';
+import { isAssetMessage, notifyAssetReview } from './src/asset-review.js';
 import { pptProjection } from './src/projection.js';
 import { materialExtractionPrompt, pptPrompt, subagentPrompt } from './src/prompt.js';
 import { createMaterialExtraction, EXTRACT_MATERIAL, isMaterialExtractionMessage } from './src/material-extraction.js';
 import { createMaterialLibrary } from './src/material-library.js';
 import { materialTools } from './src/material-tools.js';
 import { createResearch } from './src/research.js';
+import { createPageFixQueue, isPageFixMessage } from './src/page-fixes.js';
 import { createSkillSearch, isSkillSearchMessage } from './src/skill-search.js';
-import { failure, guardQuestions, guardSubagents, registerTools, scopePlaywright } from './src/tools.js';
+import { failure, guardQuestions, guardSubagents, registerTools } from './src/tools.js';
+import { scopePptContext } from './src/agent-context.js';
 import { isRecord, PptError, requireThat, validId } from './src/store.js';
 import { topicFromMessage } from './src/workspace.js';
 
@@ -68,7 +72,10 @@ export async function apply(ctx, rawConfig) {
   const config = configValue(rawConfig);
   const projection = await ctx.sessionProjections.register(pptProjection);
   const project = createProjects(config, session => projection.stateOf(session));
-  const isPptRoot = agent => agent !== undefined && agent !== null && ctx.agentPresets.presetForSession(agent.session) === PRESET;
+  const pptx = createPptxJobs(project);
+  ctx.effect(() => () => pptx.dispose());
+  const isPptRoot = agent => Boolean(agent && agent.session.header.origin !== 'subagent'
+    && ctx.agentPresets.presetForSession(agent.session) === PRESET);
   const rootFor = agent => {
     if (!agent) return undefined;
     if (agent.session.header.origin !== 'subagent') return agent;
@@ -85,23 +92,27 @@ export async function apply(ctx, rawConfig) {
   const library = createMaterialLibrary(libraryDir);
   const extraction = createMaterialExtraction(library, ctx.attachments);
   const materials = materialTools({ library, extraction, project, ask, isPptRoot });
-  const research = createResearch({ ctx, project, rootFor, isPptRoot });
+  const pageFixes = createPageFixQueue({ project, ctx, isPptRoot,
+    sideTask: session => skillSearch.phase(session) || extraction.phase(session) });
+  const research = createResearch({ ctx, project, rootFor, isPptRoot, pageFixes });
   ctx.effect(() => () => research.dispose());
   registerTools(ctx, project, rootFor, isPptRoot, skillSearch, extraction, materials, research);
   guardQuestions(ctx, project, rootFor, isPptRoot, skillSearch, extraction);
   guardSubagents(ctx, project, rootFor, isPptRoot);
-  scopePlaywright(ctx, rootFor, isPptRoot);
+  scopePptContext(ctx, rootFor, isPptRoot, research);
 
   // The driver claims the first message before assembling the prompt and logging user/message.
   const firstTopics = new WeakMap();
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (message.source.kind !== 'user' || agent !== rootFor(agent) || !isPptRoot(agent)) return;
-    if (isMaterialExtractionMessage(message)) extraction.claim(agent.session, message.id, turn);
+    if (isPageFixMessage(message)) pageFixes.claim(agent.session, message.id, turn);
+    else if (isMaterialExtractionMessage(message)) extraction.claim(agent.session, message.id, turn);
     else if (isSkillSearchMessage(message)) skillSearch.claim(agent.session, message.id, turn);
-    else if (!firstTopics.has(agent)) firstTopics.set(agent, topicFromMessage(message));
+    else if (!isAssetMessage(message) && !firstTopics.has(agent)) firstTopics.set(agent, topicFromMessage(message));
   });
   ctx.on('agent/inbox/discarded', ({ agent, message }) => {
-    if (isMaterialExtractionMessage(message)) extraction.discard(agent.session, message.id);
+    if (isPageFixMessage(message)) pageFixes.discard(agent.session, message.id);
+    else if (isMaterialExtractionMessage(message)) extraction.discard(agent.session, message.id);
     else if (isSkillSearchMessage(message)) skillSearch.discard(agent.session, message.id);
   });
   ctx.on('session/event', (session, event) => {
@@ -110,6 +121,7 @@ export async function apply(ctx, rawConfig) {
       return;
     }
     if (event.type !== 'turn/end') return;
+    pageFixes.end(session, event.data.turn);
     skillSearch.end(session, event.data.turn);
     extraction.end(session, event.data.turn);
   });
@@ -124,7 +136,7 @@ export async function apply(ctx, rawConfig) {
       if (!isPptRoot(root)) return '';
       // The search and fix sub-agents get their own task instead of the root's stage.
       const role = agent === root ? undefined : research.roleOf(agent);
-      if (role) return subagentPrompt(project.load(root.session, { initialize: false }), role);
+      if (role) return subagentPrompt(project.load(root.session, { initialize: false }), role, agent.id);
       // Read this exact project's Agent.md on every step, including teammate steps.
       const materialPhase = extraction.phase(root.session);
       const current = project.load(root.session, { initialize: !materialPhase, firstTopic: firstTopics.get(root) });
@@ -160,7 +172,8 @@ export async function apply(ctx, rawConfig) {
         request.signal.throwIfAborted();
         const { session } = agent;
         const materialView = ['material-library', 'material-library-detail', 'material-library-snippet'].includes(payload.kind);
-        const value = materialView ? library.view(session, payload)
+        const value = ['pptx-status', 'pptx-chunk'].includes(payload.kind) ? pptx.view(session, payload)
+          : materialView ? library.view(session, payload)
           : payload.kind === 'research-report' ? research.readReport(project.load(session, { initialize: false }), payload.id)
             : project.readView(session, payload);
         if (payload.kind === 'snapshot') value.materialDraft = library.draft(session);
@@ -214,8 +227,8 @@ export async function apply(ctx, rawConfig) {
         }));
         scoped.effect(() => scoped.commands.register({
           name: EXTRACT_MATERIAL,
-          description: '提取 HTML 素材。随消息附上 HTML，可一起附上样式、脚本、图片或模型。',
-          input: { hint: '添加一份 HTML，也可以写下最想保留的效果', attachments: true },
+          description: '提取 HTML 素材。添加或用 @ 选择一份 HTML，可同时选择它的依赖。',
+          input: { hint: '选择一份 HTML，也可以写下最想保留的效果', attachments: true },
           recordInput: false,
           handler: guard(extraction.queue, text => ({ kind: 'success', text })),
         }));
@@ -225,10 +238,22 @@ export async function apply(ctx, rawConfig) {
           recordInput: false,
           handler: guard(({ rawInput }) => {
             const value = readCommandInput(rawInput, 64 * 1024);
+            if (value.action === 'export-pptx') return pptx.start(agent.session, value);
             if (typeof value.action === 'string' && value.action.startsWith('material-library-')) {
               return library.action(agent.session, value);
             }
-            return project.teacherAction(agent.session, value);
+            const result = project.teacherAction(agent.session, value);
+            if (value.action === 'asset-review' && result.wake && ['revise', 'answer'].includes(value.decision)) {
+              try {
+                notifyAssetReview(agent, result.wake);
+                return { stage: result.stage };
+              } catch (error) {
+                // If the inbox is closing, keep the existing client-side Continue fallback.
+                ctx.logger.warn('dsh-ppt asset followup: ' + String(error?.message ?? error));
+              }
+            }
+            if (value.scope === 'page' || ['retry-page-fix', 'discard-page-fix'].includes(value.action)) pageFixes.dispatch(agent);
+            return result;
           }),
         }));
         scoped.effect(() => scoped.commands.register({

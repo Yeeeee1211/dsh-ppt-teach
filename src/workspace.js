@@ -3,16 +3,22 @@ import path from 'node:path';
 import { createStore, requireThat } from './store.js';
 
 // The composer's @file grammar: @path, @"path with spaces", and a quoted folder left open after its slash.
-const MENTION = /(?:^|\s)@(?:"([^"\r\n]+?)(?:"|(?<=\/)(?=\s|$))|([^\s"，。；：！？、”’]+))/gu;
+const MENTION = /(?<!\S)@(?:"([^"\r\n]+?)(?:"|(?<=\/)(?=\s|$))|([^\s"，。；：！？、”’]+))/gu;
 
-export function fileMentions(text = '') {
-  const found = [];
-  for (const match of text.matchAll(MENTION)) {
-    const target = match[1] ?? match[2].replace(/[,.;:!?]+$/u, '');
+export function splitFileMentions(text = '') {
+  const references = [];
+  const remaining = text.replace(MENTION, (mention, quoted, plain) => {
+    const target = quoted ?? plain.replace(/[,.;:!?]+$/u, '');
     // "@someone" is not a file. Workspace files carry an extension, folders a trailing slash.
-    if (target.endsWith('/') || /\.[^./\\\s]{1,10}$/u.test(target)) found.push(target);
-  }
-  return found;
+    if (!target.endsWith('/') && !/\.[^./\\\s]{1,10}$/u.test(target)) return mention;
+    references.push(target);
+    return '';
+  });
+  return { references, remaining };
+}
+
+export function fileMentions(text) {
+  return splitFileMentions(text).references;
 }
 
 function topicName(text = '') {

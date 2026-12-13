@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isRecord, newId, requireThat, textField, validId } from './store.js';
 import { xml } from './svg.js';
 import { createPageNonce, renderSlideDocument, validatePresentation } from './html-slide.js';
+import { validatePlan } from './pptx/plan.js';
 
 export const LAYOUTS = ['title', 'bullets', 'two-col', 'quote', 'image-text', 'section', 'html'];
 export const THEMES = {
@@ -62,8 +63,11 @@ export function validateSlide(value, { approvedAssets, sketchIds, existing, defa
   requireThat(!normalized.sourceSketch || sketchIds.has(normalized.sourceSketch), 'SKETCH_NOT_FOUND', '找不到该会话中的草图。');
   if (layout === 'html') {
     requireThat(value.elements === undefined && !value.assetId, 'BAD_SLIDE', '代码页通过 HTML 引用素材和布局。');
-    return { ...normalized, presentation: validatePresentation(value.presentation, approvedAssets) };
+    const slide = { ...normalized, presentation: validatePresentation(value.presentation, approvedAssets) };
+    if (value.pptx !== undefined) slide.pptx = validatePlan(value.pptx);
+    return slide;
   }
+  requireThat(value.pptx === undefined, 'BAD_SLIDE', '互动说明只用于 HTML 版式。');
   requireThat(value.presentation === undefined, 'BAD_SLIDE', '请使用 html 版式保存页面代码。');
   if (value.elements !== undefined) {
     requireThat(Array.isArray(value.elements) && value.elements.length > 0 && value.elements.length <= 36, 'BAD_SLIDE', '自由布局需要 1 至 36 个元素。');
@@ -133,7 +137,7 @@ function wrap(text, width, fontSize) {
   return lines;
 }
 
-function textBox(value, box, palette) {
+function textBox(value, box, palette, collect) {
   let size = box.size;
   let lines = wrap(value, box.w, size);
   while (size > 16 && lines.length * size * 1.27 > box.h) {
@@ -143,6 +147,10 @@ function textBox(value, box, palette) {
   const color = palette[box.color] ?? box.color;
   const anchor = box.align ?? 'start';
   const x = box.x + (anchor === 'middle' ? box.w / 2 : anchor === 'end' ? box.w : 0);
+  if (collect) {
+    collect({ ...box, size, lines, color, align: anchor });
+    return '';
+  }
   return `<svg x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" overflow="hidden"><text x="${x - box.x}" y="${size}" fill="${color}" font-size="${size}" font-weight="${box.bold ? '700' : '400'}" text-anchor="${anchor}">${lines.map((line, index) => `<tspan x="${x - box.x}" dy="${index === 0 ? 0 : size * 1.27}">${xml(line)}</tspan>`).join('')}</text></svg>`;
 }
 
@@ -172,9 +180,9 @@ function renderShape(box, palette) {
   }
 }
 
-function template(slide, palette, asset) {
+function template(slide, palette, asset, collect) {
   const text = (value, x, y, w, h, size, color = 'ink', bold = false) =>
-    value ? textBox(value, { x, y, w, h, size, color, bold }, palette) : '';
+    value ? textBox(value, { x, y, w, h, size, color, bold }, palette, collect) : '';
   if (slide.layout === 'title' || slide.layout === 'section') {
     return `<rect x="74" y="168" width="86" height="8" rx="4" fill="${palette.accent}"/>`
       + text(slide.title, 72, 207, 1136, 202, 77, 'ink', true)
@@ -213,12 +221,12 @@ function template(slide, palette, asset) {
 }
 
 /** The deck HTML and the review canvas share exactly this page renderer. */
-export function renderSlideSvg(deck, slide, assetSvg, standalone = true) {
+export function renderSlideSvg(deck, slide, assetSvg, standalone = true, collectText) {
   const palette = THEMES[deck.theme] ?? THEMES.default;
   let count = 0;
   const asset = (id, frame) => inlineAsset(assetSvg(id), frame, 'a-' + slide.id + '-' + (++count) + '-');
-  const content = slide.elements === undefined ? template(slide, palette, asset) : slide.elements.map(element => {
-    if (element.kind === 'text') return textBox(element.text, element, palette);
+  const content = slide.elements === undefined ? template(slide, palette, asset, collectText) : slide.elements.map(element => {
+    if (element.kind === 'text') return textBox(element.text, element, palette, collectText);
     if (element.kind === 'shape') return renderShape(element, palette);
     return asset(element.assetId, element);
   }).join('');
@@ -232,11 +240,13 @@ const earlier = document.querySelector('#prev');
 const later = document.querySelector('#next');
 const counter = document.querySelector('#counter');
 const notes = document.querySelector('#notes');
+const printButton = document.querySelector('#print');
 let page = 0;
 let showNotes = false;
 let visible = null;
 let frame = null;
 let frameUrl = null;
+let frameReady = null;
 const resizeFrame = new ResizeObserver(() => {
   if (frame && visible) frame.style.transform = 'scale(' + visible.clientWidth / 1280 + ')';
 });
@@ -251,9 +261,16 @@ function createFrame(node) {
   item.width = 1280;
   item.height = 720;
   item.className = 'slide-frame';
+  const ready = new Promise(resolve => {
+    const timeout = setTimeout(resolve, 3000);
+    item.addEventListener('load', () => {
+      clearTimeout(timeout);
+      resolve();
+    }, { once: true });
+  });
   item.src = url;
   node.prepend(item);
-  return { item, url };
+  return { item, url, ready };
 }
 function mountVisible(node) {
   if (visible === node) return;
@@ -262,43 +279,55 @@ function mountVisible(node) {
     frame.remove();
     URL.revokeObjectURL(frameUrl);
     frame = null;
+    frameReady = null;
   }
   visible = node;
   const created = createFrame(node);
   if (!created) return;
   frame = created.item;
   frameUrl = created.url;
+  frameReady = created.ready;
   frame.style.transform = 'scale(' + node.clientWidth / 1280 + ')';
   resizeFrame.observe(node);
 }
 // Printing shows every page, so code pages other than the visible one need their own frames.
 const printFrames = [];
+let printReady = null;
 function mountForPrint() {
-  return Promise.all(pages.filter(node => node !== visible).map(node => {
+  if (printReady) return printReady;
+  const pending = pages.filter(node => node !== visible).map(node => {
     const created = createFrame(node);
     if (!created) return null;
     printFrames.push(created);
-    return new Promise(resolve => {
-      created.item.addEventListener('load', resolve, { once: true });
-      setTimeout(resolve, 3000);
-    });
-  }));
+    return created.ready;
+  });
+  printReady = Promise.all([frameReady, ...pending]);
+  return printReady;
 }
 function unmountPrint() {
   for (const { item, url } of printFrames.splice(0)) {
     item.remove();
     URL.revokeObjectURL(url);
   }
+  printReady = null;
 }
+async function printDeck() {
+  if (printReady || !pages.length) return;
+  const ready = mountForPrint();
+  await ready;
+  if (printReady === ready) window.print();
+}
+printButton.addEventListener('click', printDeck);
 document.addEventListener('keydown', event => {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'p' || printFrames.length) return;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
+    || event.key.toLowerCase() !== 'p' || !pages.length) return;
   event.preventDefault();
-  mountForPrint().then(() => window.print());
+  void printDeck();
 });
-window.addEventListener('beforeprint', () => { if (!printFrames.length) mountForPrint(); });
+window.addEventListener('beforeprint', mountForPrint);
 window.addEventListener('afterprint', unmountPrint);
 function show(index) {
-  if (pages.length === 0) return;
+  if (pages.length === 0 || printReady) return;
   page = Math.max(0, Math.min(pages.length - 1, index));
   pages.forEach((node, i) => { node.hidden = i !== page; });
   mountVisible(pages[page]);
@@ -323,10 +352,34 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('message', event => {
   if (event.source === frame?.contentWindow && event.origin === 'null'
-    && event.data?.type === 'dsh-ppt-slide-key' && typeof event.data.key === 'string') useKey(event.data.key);
+    && event.data?.type === 'dsh-ppt-slide-key' && typeof event.data.key === 'string') {
+    if (event.data.key === 'print' && navigator.userActivation?.isActive) void printDeck();
+    else useKey(event.data.key);
+  }
 });
 show(page);
 `;
+
+// Fit the original 1280×720 frame inside the printable area without reflowing its contents.
+const PRINT_WIDTH_MM = 250;
+const PRINT_STYLE = `@page{size:A4 landscape;margin:10mm}
+@media print {
+  html,body{min-height:0;margin:0;padding:0;background:white;display:block}
+  .viewer{width:auto;margin:0}
+  .slide,.slide[hidden]{display:block!important;width:${PRINT_WIDTH_MM}mm;height:${PRINT_WIDTH_MM * 9 / 16}mm;margin:0 auto;border-radius:0;break-inside:avoid;print-color-adjust:exact}
+  .slide + .slide{break-before:page}
+  .slide-frame{transform:scale(${PRINT_WIDTH_MM * 96 / 25.4 / 1280})!important}
+  header,nav,#notes{display:none!important}
+}`;
+
+// Upgrade only the generated stylesheet in a download. Preserve the approved file and its scripts.
+const LEGACY_PRINT_STYLE = '@media print{@page{size:1280px 720px;margin:0}body{display:block;background:white;padding:0}.viewer{width:1280px}.slide,.slide[hidden]{display:block!important;break-after:page;border-radius:0}.slide-frame{transform:none!important}header,nav,#notes{display:none!important}}';
+
+export function updatePrintLayout(html) {
+  const index = html.indexOf(LEGACY_PRINT_STYLE);
+  if (index < 0 || index > html.indexOf('</style>')) return html;
+  return html.slice(0, index) + PRINT_STYLE + html.slice(index + LEGACY_PRINT_STYLE.length);
+}
 
 export function renderDeckHtml(deck, assetSvg, status = 'draft') {
   const title = xml(deck.title);
@@ -348,7 +401,8 @@ export function renderDeckHtml(deck, assetSvg, status = 'draft') {
 <title>${title}</title>
 <style>
 .slide{position:relative}.slide-frame{position:absolute;inset:0;width:1280px;height:720px;border:0;transform-origin:top left}
-*{box-sizing:border-box}body{font:15px system-ui, sans-serif;background:#111827;color:#edf2fb;margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}.viewer{width:min(100%,calc((100vh - 102px)*16/9));margin:auto}.slide{background:#f7faff;border-radius:12px;overflow:hidden;aspect-ratio:16/9}.slide>svg{display:block;width:100%;height:100%}nav{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:14px}button{font:inherit;padding:7px 12px;border:1px solid #6e7e94;border-radius:7px;background:#23324a;color:inherit;cursor:pointer}button:disabled{opacity:.48;cursor:default}button:focus-visible{outline:2px solid #9cd2ff}#counter{min-width:60px;text-align:center}#notes{white-space:pre-wrap;padding:12px 16px;background:#23324a;border-radius:8px}header{margin:0 0 12px;font-size:14px}.empty{font-size:20px;text-align:center;padding:20px}[hidden]{display:none!important}@media print{@page{size:1280px 720px;margin:0}body{display:block;background:white;padding:0}.viewer{width:1280px}.slide,.slide[hidden]{display:block!important;break-after:page;border-radius:0}.slide-frame{transform:none!important}header,nav,#notes{display:none!important}}
+*{box-sizing:border-box}body{font:15px system-ui, sans-serif;background:#111827;color:#edf2fb;margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}.viewer{width:min(100%,calc((100vh - 102px)*16/9));margin:auto}.slide{background:#f7faff;border-radius:12px;overflow:hidden;aspect-ratio:16/9}.slide>svg{display:block;width:100%;height:100%}nav{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;margin-top:14px}button{font:inherit;padding:7px 12px;border:1px solid #6e7e94;border-radius:7px;background:#23324a;color:inherit;cursor:pointer}button:disabled{opacity:.48;cursor:default}button:focus-visible{outline:2px solid #9cd2ff}#counter{min-width:60px;text-align:center}#notes{white-space:pre-wrap;padding:12px 16px;background:#23324a;border-radius:8px}header{margin:0 0 12px;font-size:14px}.empty{font-size:20px;text-align:center;padding:20px}[hidden]{display:none!important}
+${PRINT_STYLE}
 </style>
 </head>
 <body>
@@ -356,7 +410,7 @@ export function renderDeckHtml(deck, assetSvg, status = 'draft') {
 <header>${title}${status === 'draft' ? ' · 审阅稿' : ''}</header>
 ${sections.join('\n') || '<p class="empty">课件暂无页面</p>'}
 <p id="notes" hidden></p>
-<nav aria-label="放映控制"><button id="prev" type="button">上一页</button><span id="counter" aria-live="polite">0 / ${sections.length}</span><button id="next" type="button">下一页</button><button id="notes-toggle" type="button">讲课备注</button></nav>
+<nav aria-label="放映控制"><button id="prev" type="button">上一页</button><span id="counter" aria-live="polite">0 / ${sections.length}</span><button id="next" type="button">下一页</button><button id="notes-toggle" type="button">讲课备注</button><button id="print" type="button"${sections.length ? '' : ' disabled'}>打印</button></nav>
 </main>
 <script>${PLAY}</script>
 </body>
