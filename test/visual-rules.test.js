@@ -60,3 +60,21 @@ test('research, skill search and material extraction stay independent of slide d
     assert.ok(!prompt.includes(heading));
   }
 });
+
+test('dense lessons split by teaching question, while only the parent chooses model and effort', () => {
+  const single = subagentPrompt(project, 'fix', 'worker');
+  const batch = subagentPrompt(project, 'fix', 'batch');
+  for (const prompt of [pptPrompt(project, 'draft'), single, batch]) {
+    assert.match(prompt, /一张画面只解决一个教学问题.*教师备注.*上下文/);
+    assert.match(prompt, /内容密集时主动拆页/);
+    assert.match(prompt, /slideCount.*多张合计一页.*physicalSlideCount.*split_slide.*parts.*ppt_page_verify/);
+  }
+  assert.match(single, /本任务拆出的续页/);
+  for (const stage of ['interview', 'review', 'revision']) {
+    const prompt = pptPrompt(project, stage);
+    assert.match(prompt, /Flash-high < Flash-max < Pro-high < Pro-max/);
+    assert.match(prompt, /只有复杂问题才用 Pro.*普通任务不因 Flash 缺席而升到 Pro/);
+    assert.match(prompt, /先排除不能读图.*支持读图的 Flash-max/);
+  }
+  for (const prompt of [single, batch, subagentPrompt(project, 'research')]) assert.doesNotMatch(prompt, /Pro-high/);
+});

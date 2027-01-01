@@ -1,6 +1,6 @@
 # dsh-ppt 代码地图
 
-本文覆盖 2026-12-13 的 `main` 代码基线 `82ada6b` 和 DSH 0.3.0-rc.1 兼容修复。插件包名为 `@local/dsh-ppt`，使用 ESM。下文用函数名定位，源码路径相对仓库根目录。
+本文覆盖 DSH 0.3 兼容修复、教学页拆分、子 Agent 选模与成品目录调整。插件包名为 `@local/dsh-ppt`，使用 ESM。下文用函数名定位，源码路径相对仓库根目录。
 
 > **建议搭配 Playwright 浏览器 MCP 使用。** 在 DSH 中启用标识为 `playwright` 的服务，供主 Agent 和修复子 Agent 复查 HTML 课件的多步交互、动画和翻页。搜索子 Agent 不使用 MCP。离线单页验证和 PPTX 导出通过 `playwright-core` 启动本地浏览器，未配置 MCP 也能运行。
 
@@ -34,6 +34,7 @@ package.json             exports / files / dsh.client
 locale/{zh,en}.json      插件名称，只有 3 个键
 skills/<id>/SKILL.md     内置设计技能（主技能 html-slide-design + 5 个子技能 + information-technology）
 src/project.js           课件项目状态机、审批、版本、单页暂存与合并
+src/output.js            成品标题文件名与旧版定稿路径兼容
 src/research.js          子 Agent 角色识别、运行记录、派发准入、安全下载、搜索报告、生命周期/团队看板
 src/tools.js             Agent 工具注册、按角色的可见性、提问守卫、子 Agent 派发守卫
 src/prompt.js            各阶段与角色提示词、已启用技能正文、推理强度选择
@@ -84,7 +85,7 @@ test/                    Node 测试，含浏览器、React 和跨进程回归
 | 角色 | 宿主工具 | PPT 权限与提示词 |
 | --- | --- | --- |
 | 主 Agent | 文件读写、图片、检索、命令行、提问、派发与控制、联网、Playwright MCP | `pptPrompt` 组合 `teacherBase`、`authoring`、`craft`、`pageTools`、当前阶段、教师规则和派发说明。负责制作与发布。 |
-| `ppt-fix-page-<后缀>` | `read_image`、Playwright MCP | `pageRole` 只处理分配页，任务成功后宿主自动交回。 |
+| `ppt-fix-page-<后缀>` | `read_image`、Playwright MCP | `pageRole` 只处理分配页和本任务拆出的续页，任务成功后宿主自动交回。 |
 | `ppt-fix-N` | `read_image`、Playwright MCP | `fixRole` 按本轮批准范围修改，主 Agent 统一交回。 |
 | `ppt-research`、`ppt-research-N` | `web_search`、`web_fetch` | 仅 `ppt_workflow_status`、`ppt_research_fetch`、`ppt_research_report`。`researchRole` 不加载设计技能或项目教师规则。 |
 
@@ -92,13 +93,14 @@ test/                    Node 测试，含浏览器、React 和跨进程回归
 
 ### 页面视觉规则
 
-`src/prompt.js` 的 `craft` 由主 Agent、单页修复和批量修改共用。按内容主次分层，必要时叠放。同页所有状态共用最多两档字号，四角同一时刻最多一角有文字。教师明确指定的例外只适用于指定范围，`delegatePage` 要求派发时传递例外。模板难以满足时选自由布局或 HTML。这些要求由提示词引导选版和自查，验证器不强制拦截。
+`src/prompt.js` 的 `craft` 由主 Agent、单页修复和批量修改共用。每张聚焦一个教学问题，保留必要的代码、表格和题干上下文，讲解细节放备注，内容过密时主动拆页。按内容主次分层，必要时叠放。同页所有状态共用最多两档字号，四角同一时刻最多一角有文字。教师明确指定的例外只适用于指定范围，`delegatePage` 要求派发时传递例外。模板难以满足时选自由布局或 HTML。这些要求由提示词引导选版和自查，验证器不强制拦截。
 
 ### 浏览器与推理强度
 
 - **浏览器 MCP** 由 DSH 提供。`keepTool` 匹配 `mcp__playwright__` 前缀，服务说明匹配 `mcp:playwright`。工具缺失时先查服务标识、启用状态和会话角色。
 - **离线验证与导出** 共用 `src/pptx/capture.js` 的 `launchBrowser` 和 `mountSandbox`。有随包浏览器时用 `runtime/chrome-headless-shell-win64/chrome-headless-shell.exe`，否则用 Playwright 缓存。启动失败时 Windows 再尝试 Edge。`npm run pptx:browser` 只安装本地 Chromium，不会注册 MCP 服务。
-- **推理档位** 由主 Agent 每次派发时选择。`cordis.patch.yml` 开启 `modelSelection` 和 `modelDiscovery`。`effort` 提示使用 `list_subagent_models` 核对支持的档位，检索和小改优先低档，复杂交互按需提高。有批注时选支持图片的模型。模型未给出档位时省略 `reasoning_effort`，主会话保留 DSH 设置。
+- **推理档位** 由主 Agent 根据任务难度直接选取。`cordis.patch.yml` 开启 `modelSelection` 和 `modelDiscovery`。`effort` 提示先用 `list_subagent_models` 核对可用模型和档位。Flash-high 用于搜索和小改，Flash-max 用于布局、拆页和常规互动。复杂重构或多状态联动用 Pro-high，特别复杂或反复验证失败的难题才用 Pro-max。主会话保留 DSH 设置。
+- **读图能力** 有图的修改任务由 `ppt_workflow_status.imageModels` 提供可用选项。`src/tools.js` 的 `childRoutes` 读取宿主授权清单，未开启选模时使用父会话当前模型。`imageModels` 只返回 `resolveModelInfo` 明确支持图片输入的选项。`tools/pre-execute` 在启动前再次核对实际选择，`ppt_sketch_read` 读取图片时复核子会话模型。
 - **派发校验** 由 `guardSubagents` 和 `admitSubagent` 完成。命名角色只允许主 Agent 用 `subagent` 派发，禁用 `subagent_fork`。指定 `reasoning_effort` 时必须同时给出 `provider` 和 `model`。具体选哪一档由模型判断。
 
 ## 4. Agent 工具与独立命令
@@ -143,6 +145,12 @@ test/                    Node 测试，含浏览器、React 和跨进程回归
 
 `allApproved` 要求课件非空，`publishedRevision` 等于课件版本，每页 `approvals[slide.id]` 等于页版本，且无批量修改、规则待确认和单页队列。`finalizeIfReady` 写定稿 HTML。`pptxSource` 还要核对 `finalRevision` 和请求的课件编号、版本。
 
+### 教学页与实际张数
+
+- `counts` 按 `splitGroup` 合并同一教学页，未拆页面各计一页。`slideCount` 对应简报页数，`physicalSlideCount` 对应实际张数。`maxDeckSlides` 限制教学页，实际张数上限沿用 `MAX_PRESENTATION_PAGES` 的 100 张。审核、放映、打印和导出都按实际张数进行。
+- `ppt_deck_edit` 新增教学页时，`add_slide` 可用 `parts` 代替 `slide`。拆分现有页使用 `split_slide`，传 `deckId`、`slideId`、`expectedPageRevision` 与 `parts`。每项为完整页面，省略 `id`。第一张沿用原编号，续页各有新编号。批量修改的续页加入 `round.pages`。
+- `makeParts` 校验所有页面后再替换。结果的 `parts` 给出每张的 `slideId` 和 `pageRevision`，逐张用 `ppt_page_verify` 验证。`ppt_deck_get` 的目录超长时用 `nextSlideOffset` 续传 `slideOffset`，受任务范围限制。
+
 ### SVG 退回与画板
 
 - `src/asset-review.js` 的 `inAssetReview` 检查 `pending` 或 `revise`。常规素材审核期间，`guardQuestions` 拦下原生 `ask_user_question` 和 `ppt_material_recommend`，避免提问卡接管输入区。资料阶段也限制原生提问。技能查找和素材提取有独立轮次。
@@ -157,13 +165,13 @@ test/                    Node 测试，含浏览器、React 和跨进程回归
 2. `teacherAction` 处理 `submit-review`，校验 `pageId`、`pageRevision` 和草图归属。`enqueuePageFix` 清除该页审批和定稿标记。同页处于 `queued` 或 `requested` 时合并，运行中追加的意见单独排在该页之后。单个任务合并后最多 2000 字、16 张批注图。
 3. `src/page-fixes.js` 的 `createPageFixQueue.dispatch` 以运行中的 `fixRuns` 加 `requested` 数计入 `PAGE_FIX_LIMIT = 3`。先预留名额和 `ppt-fix-page-<后缀>` 名称，再用 `steer` 或 `followup` 通知主 Agent。满额时任务留在本地队列，搜索不占该额度。
 4. 主 Agent 从 `ppt_workflow_status.pageFixes` 取待派名称，按 `delegatePage` 分派，无需等待或手动发布。`research.started` 调用 `bindPageFix` 绑定 `childId`，状态变为 `running`。子任务读取合并后的最新意见。
-5. `forAgent` 叠加该子任务私有的 `stagedSlides`。`editDeck` 只准 `update_slide` 修改所分配的页面，要求版本一致并读完本次批注图。暂存修改只在内存中，对其他任务和面板不可见。
-6. `research.settle` 在子任务成功且有暂存修改时调用 `settlePageFix`，重查原页版本，把该页合入最新课件，更新审阅 HTML 和 `publishedRevision`，交回待复审并为后续任务补位。其余页的通过状态保留。
+5. `forAgent` 把任务私有的 `stagedSlides` 覆盖到当前课件。`pageParts` 初始只有原页，`editDeck` 允许 `update_slide` 与 `split_slide`，只可读写原页和该任务的续页。版本必须一致，批注图必须已读。暂存结果在内存中，对其他任务和面板不可见。
+6. `research.settle` 在子任务成功且有暂存修改时调用 `settlePageFix`，重查原页版本，按原页编号把整组画面一次合入最新课件，更新审阅 HTML 和 `publishedRevision`，交回待复审并为后续任务补位。其余页的通过状态保留。
 7. 未派出、意外结束、无暂存结果或合入失败时，任务可进入 `failed`。教师可重试或撤回。重启时 `reconcileRuns` 与 `pageFixes.reconcile` 检查失联的任务。队列仍有任务时，批量提交和全局规则变更需等待。
 
 ### 读、改、验
 
-`src/project.js` 的 `toolSlide` 统一处理范围和页版本。单页子 Agent 可省略 `slideId`，批量子 Agent 仅能处理 `round.pages`，主会话可读取本课件页面。审核稿写入另受 `editDeck` 限制。
+`src/project.js` 的 `toolSlide` 统一处理范围和页版本。单页子 Agent 读取原页时可省略 `slideId`，读写续页时指定续页编号，批量子 Agent 仅能处理 `round.pages`，主会话可读取本课件页面。审核稿写入另受 `editDeck` 限制。
 
 | 工具 | 关键参数和结果 |
 | --- | --- |
@@ -186,7 +194,7 @@ ppt_page_verify({"expectedPageRevision":3,"interaction":{"click":"#replay","wait
 - `Review.submit()` 未填跨页备注时取有本页意见的页面，填写后覆盖整套课件。旧 `scope: unapproved` 仍由后端兼容。`beginRound` 记录 `pages`、`sketches`、`note`、`seen` 等字段。
 - `delegateFix` 允许主 Agent 直接完成一页纯文字或样式小改。其他情况按 `nextFixName` 派一个修改子 Agent，`wait_agent` 等结果，有疑问时通过 `send_message` 转达教师答复。单页按钮始终走上面的队列。
 - 模板页、整页换版、PPTX 说明变更和结构调整走 `ppt_deck_edit`。审阅轮中更新、移动、删除既有页须在本轮范围内，并携带 `expectedPageRevision`。新增页自动加入本轮，删除页移出本轮。`renderDraft` 在读完本轮草图后统一发布。旧 `unapproved` 轮次还要通过 `checkedPageIds` 标记检查过且未改动的页面。
-- 批量修改直接写课件 JSON。单页任务的暂存机制只适用于分配的单页。`source/` 中的初版文件不会随局部替换自动更新。单页任务结算前，用 MCP 打开磁盘上的 HTML 仍会看到旧版，验证暂存页应调用 `ppt_page_verify`。
+- 批量修改直接写课件 JSON。单页任务的暂存机制只适用于分配的原页和本任务拆出的续页。`source/` 中的初版文件不会随局部替换自动更新。单页任务结算前，用 MCP 打开磁盘上的 HTML 仍会看到旧版，验证暂存页应调用 `ppt_page_verify`。
 
 ## 7. 联网搜索与子任务生命周期
 
@@ -266,7 +274,7 @@ ppt_page_verify({"expectedPageRevision":3,"interaction":{"click":"#replay","wait
 | `src/pptx/capture.js` 的 `capturePage`、`src/pptx/measure.js` 的 `measure` | 每个状态重新挂载离线沙箱，按步骤点击并等待 `ready`。测量可编辑文本行、按钮和动画目标，再采集背景。导出启用减少动态偏好，单页验证保留实时动画。 |
 | `src/pptx/convert.js` 的 `convert` | 通过 PptxGenJS 生成主讲页、隐藏分支、透明跳转区、文本框、备注和背景。含分支共最多 100 张，背景合计最多 80 MiB。 |
 | `src/pptx/timing.js` 的 `finishPackage` | 校验 XML 形状编号、内部链接和隐藏状态，写入 `p:timing` 淡入时序并重新打包。 |
-| `PptxDownload` 与 `pptx.view` | 运行时每秒查询进度。完成后可复制路径，或按 768 KiB 分块读取，校验后在客户端拼接成文件。任务记录在内存中，重启后原文件仍在 `decks/`。 |
+| `PptxDownload` 与 `pptx.view` | 运行时每秒查询进度。完成后可复制路径，或按 768 KiB 分块读取，校验后在客户端拼接成文件。任务记录在内存中，重启后原文件仍在 `output/`。 |
 
 ### 导出结果排查
 
@@ -282,8 +290,8 @@ ppt_page_verify({"expectedPageRevision":3,"interaction":{"click":"#replay","wait
 | --- | --- |
 | 项目根目录 | `Agent.md` 为教师规则，`project.json` 为审核、任务和项目状态 |
 | `decks/<deckId>.json`、`decks/<deckId>.html` | 课件数据与 HTML 审阅稿 |
-| `decks/<deckId>-final.html` | 审批通过的定稿，下载名称为 `<deckId>.html` |
-| `decks/<deckId>-r<revision>-<后缀>.pptx` | 版本化导出，静态版文件名在版本和后缀间多一段 `static-` |
+| `output/<课件标题>.html` | 完整定稿，同名更新。`src/output.js` 的 `outputStem` 清理文件名。无 `finalLocation` 标记的旧定稿仍从 `decks/<deckId>-final.html` 读取 |
+| `output/<课件标题>-r<revision>-<后缀>.pptx` | 版本化导出，每次使用新后缀。静态版在后缀前加 `静态-` |
 | `assets/`、`sketches/` | SVG 图，以及批注与草图的 PNG、SVG、JSON |
 | `source/`、`tests/verify-<编号>/<毫秒>.png` | 制稿源码和验证截图。暂存版本只在对应子任务内可见 |
 | `research/run-N/` | 搜索下载文件、`report.md`、`report.json` |
@@ -303,14 +311,14 @@ npm pack --dry-run
 git diff --check
 ```
 
-当前基线有 8 个仓库测试文件、40 项测试。打包清单由 `package.json` 的 `files` 决定，预检时检查 `README.md`、`docs/` 和 `src/` 是否齐全。`test/` 仅用于源码开发。
+当前基线有 8 个仓库测试文件、47 项测试。打包清单由 `package.json` 的 `files` 决定，预检时检查 `README.md`、`docs/` 和 `src/` 是否齐全。`test/` 仅用于源码开发。
 
 | 测试文件 | 覆盖范围 |
 | --- | --- |
 | `test/agent-context.test.js` | PPT 预设依赖、首条资料、两版工具注册、角色隔离、MCP 和设计技能注入 |
-| `test/visual-rules.test.js` | 主 Agent 和两类修复任务共用视觉规则，搜索与独立命令不加载这些规则 |
-| `test/page-fixes.test.js` | SVG 澄清、缩略图、队列、权限、版本冲突、局部替换和离线验证 |
-| `test/review-client.test.js` | 子会话隐藏面板、SVG 图下问答、缩略图和单页提交 |
+| `test/visual-rules.test.js` | 主 Agent 和两类修复任务共用视觉与拆页规则、主 Agent 四档选模，搜索与独立命令不加载这些规则 |
+| `test/page-fixes.test.js` | SVG 澄清、缩略图、队列、并发拆页、目录续读、读图准入、权限、版本冲突、局部替换和离线验证 |
+| `test/review-client.test.js` | 子会话隐藏面板、SVG 图下问答、缩略图、拆页进度和单页提交 |
 | `test/material-extraction.test.js` | 附件与 @ 文件快照、提取范围、容量和请求清理 |
 | `test/print.test.js` | 横向打印分页和旧定稿样式兼容 |
 | `test/pptx.test.js` | 定稿校验、互动说明、真实浏览器采集、转换、界面与下载 |

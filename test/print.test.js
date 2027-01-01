@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createDeck, renderDeckHtml, updatePrintLayout, validateSlide } from '../src/deck.js';
 import { createProjects } from '../src/project.js';
+import { outputStem } from '../src/output.js';
 
 function example() {
   const deck = createDeck('二分查找');
@@ -55,6 +56,15 @@ test('downloading a legacy final updates only its print stylesheet, leaving the 
   assert.notEqual(original, expected);
   const file = project.store.write(project.files('decks', deck.deckId + '-final.html'), original);
   projects.save(project);
+  assert.equal(projects.readView(session, { kind: 'snapshot' }).final.path, file);
   assert.equal(projects.readView(session, { kind: 'final' }).html, expected);
   assert.equal(readFileSync(file, 'utf8'), original);
+});
+
+test('output names stay inside a single Windows-safe, Unicode-safe path component', () => {
+  assert.equal(outputStem('  课件/二分: 查找?  '), '课件 二分 查找');
+  assert.equal(outputStem('..\\..//'), '课件');
+  assert.equal(outputStem('NUL.txt'), '_NUL.txt');
+  assert.equal(outputStem('com1 '), '_com1');
+  assert.equal(outputStem('🎓'.repeat(100)), '🎓'.repeat(52));
 });

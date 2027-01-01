@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,10 +8,10 @@ import { createProjects } from '../src/project.js';
 import { pptProjection } from '../src/projection.js';
 
 // Drive the plugin's actual command, guard, tool and lifecycle handlers on an isolated project.
-async function harness(t, { assetReview = false } = {}) {
+async function harness(t, { assetReview = false, maxDeckSlides = 30 } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'ppt-review-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const config = { outputDir: join(cwd, 'out'), maxDeckSlides: 30, maxStrokes: 400, maxSketchBytes: 65536, maxSvgBytes: 49152 };
+  const config = { outputDir: join(cwd, 'out'), maxDeckSlides, maxStrokes: 400, maxSketchBytes: 65536, maxSvgBytes: 49152 };
   const projection = { ...pptProjection.init({}, 0), active: true, teamChoice: false };
   const session = { id: 'lesson', header: { cwd }, requestHeader: () => ({ config: { provider: 'local', model: 'test' } }) };
   const project = createProjects(config, () => projection);
@@ -93,8 +93,140 @@ async function harness(t, { assetReview = false } = {}) {
       sketch: { version: 1, strokes: [], note: '突出中间值', regions: [] } }, png, { attachmentId: id });
   }
   return { load, session, project, root, htmlPath, emit, messages, call, command, act, fix, snapshot, job, guard, start,
-    edit, finish, mark, prompt: agent => prompt({ agent }), agents, denied };
+    edit, finish, mark, prompt: agent => prompt({ agent }), agents, denied, ctx };
 }
+
+const pair = [{ layout: 'title', title: '为什么要有序' }, { layout: 'title', title: '如何缩小区间' }];
+
+test('a split counts once at the brief limit, survives reload and keeps each physical slide reviewable', async t => {
+  const h = await harness(t, { maxDeckSlides: 6 });
+  const deckId = h.load().deck.deckId;
+  const edit = args => h.call(h.root, 'ppt_deck_edit', { deckId, ...args });
+  // Replace one initial page in an unpublished draft with two parts.
+  const draft = h.load();
+  draft.state.publishedRevision = null;
+  h.project.save(draft);
+  await edit({ action: 'delete_slide', slideId: 's6' });
+  const added = await edit({ action: 'add_slide', parts: pair });
+  assert.equal(added.slideCount, 6);
+  assert.equal(added.physicalSlideCount, 7);
+  assert.equal((await edit({ action: 'add_slide', slide: pair[0] })).error.code, 'DECK_LIMIT');
+  const rendered = await h.call(h.root, 'ppt_deck_render', { deckId });
+  assert.equal(rendered.slideCount, 6);
+  assert.equal(rendered.physicalSlideCount, 7);
+  const output = join(h.load().directory, 'output');
+  assert.equal(existsSync(output), false);
+  const approve = slides => h.act({ action: 'approve-pages', pages: slides.map(({ id, revision }) => ({ id, revision })) });
+  await approve(h.snapshot().deck.slides.slice(0, 6));
+  assert.equal(h.snapshot().final, null);
+  await approve(h.snapshot().deck.slides.slice(6));
+  const file = join(output, '二分查找.html');
+  assert.equal(h.snapshot().final.path, file);
+  assert.equal(h.project.readView(h.session, { kind: 'final' }).html, readFileSync(file, 'utf8'));
+  assert.equal(readFileSync(file, 'utf8').match(/<section class="slide"/g).length, 7);
+  await h.act({ action: 'submit-review', note: '补充边界条件' });
+  const split = await edit({ action: 'split_slide', slideId: added.slideId, expectedPageRevision: 1, parts: pair });
+  assert.ok(h.load().state.round.pages.includes(split.parts[1].slideId));
+  const next = await h.edit(h.root, added.slideId, '补充边界条件', 2);
+  assert.equal(next.slideCount, 6);
+  assert.equal(next.physicalSlideCount, 8);
+  await h.call(h.root, 'ppt_deck_render', { deckId });
+  await approve(h.snapshot().deck.slides);
+  assert.match(readFileSync(file, 'utf8'), /补充边界条件/);
+  assert.deepEqual(readdirSync(output), ['二分查找.html']);
+  assert.ok(existsSync(h.htmlPath));
+});
+
+test('long split slide directories can be read in order up to the physical limit', async t => {
+  const h = await harness(t);
+  const deckId = h.load().deck.deckId;
+  await h.act({ action: 'submit-review', note: '拆出详细步骤' });
+  const split = n => h.call(h.root, 'ppt_deck_edit', { deckId, action: 'split_slide', slideId: 's1',
+    expectedPageRevision: 1, parts: Array.from({ length: n }, (_, i) => ({ layout: 'title', title: '第 ' + (i + 1) + ' 步' })) });
+  assert.equal((await split(96)).error.code, 'DECK_LIMIT');
+  assert.equal((await split(95)).parts.length, 95);
+  let slideOffset = 0;
+  const ids = [];
+  do {
+    const list = await h.call(h.root, 'ppt_deck_get', { deckId, slideOffset });
+    assert.equal(list.physicalSlideCount, 100);
+    assert.equal(list.slideCount, 6);
+    assert.ok(list.slides.length && Buffer.byteLength(JSON.stringify(list)) <= 8192);
+    ids.push(...list.slides.map(s => s.id));
+    slideOffset = list.nextSlideOffset;
+    if (slideOffset !== undefined) assert.equal(slideOffset, ids.length);
+  } while (slideOffset !== undefined);
+  assert.deepEqual(ids, h.load().deck.slides.map(s => s.id));
+});
+
+test('concurrent split repairs stage all parts privately and publish by original ID, never by old position', async t => {
+  const h = await harness(t);
+  const deckId = h.load().deck.deckId;
+  await h.act({ action: 'approve-pages', pages: [{ id: 's6', revision: 1 }] });
+  for (const id of ['s1', 's2', 's3']) await h.fix(id, '精简并拆页');
+  const a = await h.start('s1'), b = await h.start('s2'), c = await h.start('s3');
+  const split = (agent, slideId, parts = pair) => h.call(agent, 'ppt_deck_edit',
+    { deckId, action: 'split_slide', slideId, expectedPageRevision: 1, parts });
+  assert.equal((await split(a, 's2')).error.code, 'PPT_STAGE');
+  assert.equal((await split(a, 's1', [pair[0], { layout: 'invalid' }])).error.code, 'BAD_SLIDE');
+  assert.equal((await h.call(a, 'ppt_page_context')).staged, false);
+  const first = await split(a, 's1'), second = await split(b, 's2');
+  assert.equal((await split(a, 's1')).error.code, 'PAGE_CHANGED');
+  assert.equal((await split(c, 's3')).staged, true);
+  assert.equal(h.snapshot().deck.slides.length, 6);
+  const continuation = second.parts[1].slideId;
+  const context = agent => h.call(agent, 'ppt_page_context', { slideId: continuation });
+  assert.equal((await context(a)).error.code, 'PPT_STAGE');
+  assert.equal((await context(b)).staged, true);
+  assert.equal((await context(h.root)).error.code, 'PAGE_NOT_FOUND');
+  assert.equal((await h.edit(b, continuation, '区间右端点')).staged, true);
+  const check = await h.call(b, 'ppt_page_verify', { slideId: continuation, expectedPageRevision: 2 });
+  assert.equal(check.slideId, continuation);
+  await h.finish(a);
+  await h.finish(c, 'aborted');
+  await h.finish(b);
+  const { deck } = h.snapshot();
+  assert.deepEqual(deck.slides.map(s => s.id), ['s1', first.parts[1].slideId, 's2', continuation, 's3', 's4', 's5', 's6']);
+  assert.equal(deck.slideCount, 6);
+  assert.equal(deck.physicalSlideCount, 8);
+  assert.equal(deck.slides[3].title, '区间右端点');
+  assert.equal(deck.slides[4].title, '步骤 3');
+  assert.deepEqual(deck.slides.filter(s => s.approved).map(s => s.id), ['s6']);
+});
+
+test('image assignments reject missing, text-only and unresolved models before delegation', async t => {
+  const h = await harness(t);
+  h.mark('s1', 'sketch');
+  await h.fix('s1', '', ['sketch']);
+  await h.fix('s2', '精简标题');
+  h.ctx.get = key => key === 'subagentModelSelection' ? {
+    allowedRoutes: () => ['flash', 'pro', 'offline'].map(model => ({ provider: 'test', model })),
+  } : undefined;
+  h.ctx.llm.resolveModelInfo = async (provider, model) => {
+    assert.equal(provider, 'test');
+    if (model === 'offline') throw Error('unavailable');
+    return { inputModalities: model === 'flash' ? ['text', 'image'] : ['text'] };
+  };
+  const route = async (name, model) => (await h.emit('tools/pre-execute', {
+    name: 'subagent', agent: h.root, arguments: { name, provider: 'test', model },
+  }, async () => ({ kind: 'allow' })))[0];
+  const status = await h.call(h.root, 'ppt_workflow_status');
+  assert.deepEqual(status.imageModels, [{ provider: 'test', model: 'flash' }]);
+  for (const model of ['pro', 'offline', 'other', undefined]) assert.equal((await route(h.job('s1').name, model)).kind, 'deny');
+  assert.equal((await route(h.job('s1').name, 'flash')).kind, 'allow');
+  assert.equal((await route(h.job('s2').name, 'pro')).kind, 'allow');
+  assert.equal(h.job('s1').status, 'requested');
+  const batch = h.load();
+  batch.state.pageFixes = [];
+  h.project.save(batch);
+  await h.act({ action: 'submit-review', sketchIds: ['sketch'] });
+  assert.equal((await route('ppt-fix-1', 'pro')).kind, 'deny');
+  assert.equal((await route('ppt-fix-1', 'flash')).kind, 'allow');
+  h.ctx.get = () => undefined;
+  h.root.model = { current: () => ({ provider: 'test', model: 'pro' }) };
+  assert.deepEqual((await h.call(h.root, 'ppt_workflow_status')).imageModels, []);
+  assert.equal((await route('ppt-fix-1', 'flash')).kind, 'deny');
+});
 
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 

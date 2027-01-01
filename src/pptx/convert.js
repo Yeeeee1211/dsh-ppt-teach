@@ -2,6 +2,7 @@ import PptxGenJS from 'pptxgenjs';
 import { chromium } from 'playwright-core';
 import { capturePage, launchBrowser } from './capture.js';
 import { finishPackage } from './timing.js';
+import { MAX_PRESENTATION_PAGES } from './plan.js';
 import { xml } from '../svg.js';
 
 const clean = text => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
@@ -94,7 +95,7 @@ export async function convert({ deck, assets }, progress = () => {}) {
     const destinations = new Map(states.map(state => [state.id, ++total]));
     return { slide, states, destinations, first: destinations.get(states[0].id) };
   });
-  if (!total || total > 100) throw Error('主讲页和分支合计需在 1 至 100 张之间，请减少互动状态或导出静态版。');
+  if (!total || total > MAX_PRESENTATION_PAGES) throw Error('主讲页和分支合计需在 1 至 100 张之间，请减少互动状态或导出静态版。');
   const manifest = [], warnings = new Set();
   let imageBytes = 0, textBoxes = 0, animations = 0, buttons = 0;
   const browser = await launchBrowser(chromium);
