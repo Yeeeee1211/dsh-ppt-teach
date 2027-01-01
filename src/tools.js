@@ -69,6 +69,7 @@ function bounded(value, limit = MAX_OUTPUT) {
   if (Buffer.byteLength(JSON.stringify(value)) <= limit) return value;
   return { ok: true, truncated: true, path: value.path ?? null, deckId: value.deckId ?? null,
     ...(value.pageFixes?.length ? { pageFixes: value.pageFixes } : {}),
+    ...(value.imageModels && { imageModels: value.imageModels }),
     note: '结果超过 ' + (limit / 1024) + ' KiB。请使用分页参数或按页读取。',
     ...(value.image ? { image: value.image, sketchId: value.sketchId, nextRegionOffset: value.nextRegionOffset } : {}) };
 }
@@ -84,10 +85,32 @@ export function failure(error) {
 }
 
 async function requireVision(ctx, exec) {
-  const route = exec.agent.session.requestHeader()?.config ?? exec.agent.options;
+  const route = exec.agent.model?.current?.() ?? exec.agent.session.requestHeader()?.config ?? exec.agent.options;
   requireThat(route?.provider && route?.model, 'PPT_VISION', '无法确认当前模型。请选择支持图片输入的模型。');
   const model = await ctx.llm.resolveModelInfo(route.provider, route.model, exec.signal);
   requireThat(model.inputModalities?.includes('image'), 'PPT_VISION', '当前模型无法读图。请在输入框右下角选支持图片输入的模型，再继续修改。');
+}
+
+// list_subagent_models advertises reasoning efforts but omits input modalities.
+// Mirror the host's allowlist, falling back to the parent's route when selection is disabled.
+function childRoutes(ctx, agent) {
+  const allowed = ctx.get('subagentModelSelection')?.allowedRoutes();
+  if (allowed) return allowed;
+  const route = agent.model?.current?.() ?? agent.session.requestHeader?.()?.config ?? agent.options;
+  return route?.provider && route.model ? [{ provider: route.provider, model: route.model }] : [];
+}
+
+async function imageModels(ctx, agent, signal) {
+  let routes;
+  try { routes = childRoutes(ctx, agent); } catch { return []; }
+  const supported = await Promise.all(routes.map(async ({ provider, model }) => {
+    try {
+      const info = await ctx.llm.resolveModelInfo(provider, model, signal);
+      if (info.inputModalities?.includes('image')) return { provider, model };
+    } catch { /* A failed lookup cannot establish image support. */ }
+  }));
+  signal?.throwIfAborted();
+  return supported.filter(Boolean);
 }
 
 function resultContent(_args, value) {
@@ -107,7 +130,13 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
   const definitions = [
     ['ppt_workflow_status', '查看课件阶段、参考资料、素材审核进度、课件编号和本轮审阅意见。',
       object({ assetOffset: integer('素材列表起始位置，默认 0') }),
-      (p, args) => project.status(p, args.assetOffset)],
+      async (p, args, { agent, signal }) => {
+        const status = project.status(p, args.assetOffset);
+        if (agent === rootFor(agent) && (status.pageFixes?.some(job => job.hasImages) || status.reviewRound?.sketches?.length)) {
+          status.imageModels = await imageModels(ctx, agent, signal);
+        }
+        return status;
+      }],
     ['ppt_skills_list', '浏览当前课件启用的设计技能，或查找 PPT 共用库里的已有技能。', object({
       includeAvailable: { type: 'boolean', description: '同时列出老师尚未在当前课件启用的设计技能，默认 false' },
       offset: integer('从返回的 nextOffset 继续读取，默认 0'),
@@ -133,7 +162,7 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
     ['ppt_brief_submit', '提交制作简报给教师确认。',
       object({
         title: str('课件名称'), goal: str('教学目标'), scenario: str('使用场景和授课安排'),
-        style: str('课件风格'), slideCount: integer('预计总页数'),
+        style: str('课件风格'), slideCount: integer('预计教学页数，同一页拆出的多张合计一页'),
         design: str('与老师确认的具体版式、交互或动效安排，使用老师能直接理解的话。'),
         rules: list(str('一条全局规则'), '教师的全局规则。教师明确说没有时用空数组。'),
       }, ['title', 'goal', 'scenario', 'style', 'slideCount', 'rules']),
@@ -182,12 +211,13 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
     ['ppt_deck_edit', '编辑课件。复杂的代码页可先写入项目目录，再用 slide.presentationFiles 提交文件路径。',
       object({
         deckId: deckKey,
-        action: choice(['set_title', 'add_slide', 'update_slide', 'delete_slide', 'move_slide'], '编辑动作'),
+        action: choice(['set_title', 'add_slide', 'update_slide', 'split_slide', 'delete_slide', 'move_slide'], '编辑动作'),
         title: str('set_title 使用的标题'), slide,
-        slideId: str('修改、删除或移动现有页时使用的页面编号。新增无需填写。'),
+        parts: list({ type: 'object' }, '同一教学页拆成的至少两张完整页面，按放映顺序排列。每项格式同 slide，含 layout，省略 id。add_slide 或 split_slide 使用，与 slide 二选一。'),
+        slideId: str('修改、拆分、删除或移动现有页时使用的页面编号。新增无需填写。'),
         index: integer('从 0 开始的页面位置，新增时省略即追加到末尾'), toIndex: integer('移动后的页面位置'),
         expectedRevision: integer('可选的整套课件版本，用于并行修改'),
-        expectedPageRevision: integer('修改审阅稿时必填，取当前页版本'),
+        expectedPageRevision: integer('修改审阅稿或拆分已有页时必填，取当前页版本'),
       }, ['deckId', 'action']),
       project.editDeck],
     ['ppt_page_context', '读取一页的最新内容、版本和本次意见，包含本人暂存的修改。单页子任务直接传空对象。',
@@ -205,7 +235,8 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
           captureMs: list(integer('从点击或载入起算的毫秒数'), '升序，0 至 5000，最多 5 张。不传则不保存截图。') }),
       }), project.verifyPage],
     ['ppt_deck_get', '读取课件目录、指定页面或分页的页面源码。',
-      object({ deckId: deckKey, slideId: slideKey, elementOffset: integer('自由布局元素的起始位置'),
+      object({ deckId: deckKey, slideId: slideKey, slideOffset: integer('续读课件目录时传 nextSlideOffset'),
+        elementOffset: integer('自由布局元素的起始位置'),
         sourcePart: choice(CODE_PARTS, '代码页的源码类型'), sourceOffset: integer('该源码的字符起始位置，默认 0') }, ['deckId']),
       project.deckGet],
     ['ppt_deck_render', '生成自包含的 HTML 审阅稿，并发布本轮课件给教师。',
@@ -329,6 +360,28 @@ export function registerTools(ctx, project, rootFor, isPptRoot, skillSearch, ext
 
 // Page repairs need a reserved assignment. Bulk revision retains its single worker.
 export function guardSubagents(ctx, project, rootFor, isPptRoot) {
+  // DSH's final tools.guard is synchronous. Resolve the actual child route in
+  // the asynchronous preflight, before a worker can consume an assignment.
+  ctx.on?.('tools/pre-execute', async (call, next) => {
+    if (call.name !== 'subagent' || roleOf(call.arguments?.name) !== 'fix'
+      || !call.agent || call.agent !== rootFor(call.agent) || !isPptRoot(call.agent)) return next();
+    const { state } = project.load(call.agent.session, { initialize: false });
+    const { name, provider, model } = call.arguments;
+    const task = isPageFixName(name) ? state.pageFixes.find(job => job.name === name) : state.round;
+    if (!task?.sketches?.length) return next();
+    const reason = '本任务需要读图。请从 ppt_workflow_status 的 imageModels 中选择，并明确传入 provider 和 model。没有合适的模型时请告知教师。';
+    if (!provider || !model) return { kind: 'deny', reason };
+    try {
+      const allowed = childRoutes(ctx, call.agent);
+      if (!allowed.some(route => route.provider === provider && route.model === model)) return { kind: 'deny', reason };
+      const info = await ctx.llm.resolveModelInfo(provider, model, call.signal);
+      if (!info.inputModalities?.includes('image')) return { kind: 'deny', reason };
+    } catch {
+      call.signal?.throwIfAborted();
+      return { kind: 'deny', reason };
+    }
+    return next();
+  });
   ctx.effect(() => ctx.tools.guard(call => {
     if (call.name !== 'subagent' && call.name !== 'subagent_fork') return;
     const role = roleOf(call.arguments?.name);

@@ -9,9 +9,10 @@ import { nextFixName, normalizeSubagentState, researchStatus, researchView, suba
 import { createProjectLocator } from './workspace.js';
 import { askAboutAsset, inAssetReview, reviewAsset } from './asset-review.js';
 import { enqueuePageFix, hasPageFix, pageFixView, pageJobFor, pendingPageJobs } from './page-fixes.js';
-import { exportSummary } from './pptx/plan.js';
+import { exportSummary, MAX_PRESENTATION_PAGES } from './pptx/plan.js';
 import { pageContext, patchSlide } from './page-tools.js';
 import { verifyPage } from './page-verify.js';
+import { finalFile, outputStem } from './output.js';
 
 const STATE_BYTES = 4 * 1024 * 1024;
 const DECK_BYTES = 16 * 1024 * 1024;
@@ -33,6 +34,13 @@ function phase(state, deck) {
 
 function ensureReady(ok, message) {
   requireThat(ok, 'PPT_STAGE', message);
+}
+
+// The brief budgets teaching pages. Approval, playback and export address each
+// physical slide independently, including every part of a split.
+function counts(slides) {
+  const slideCount = new Set(slides.map(slide => slide.splitGroup ?? slide)).size;
+  return { slideCount, physicalSlideCount: slides.length };
 }
 
 function distinctIds(values, label, limit, empty = false) {
@@ -91,7 +99,7 @@ export function createProjects(config, stateOfSession) {
     let deck = null;
     if (source) {
       requireThat(source.version === 1 && source.deckId === state.deckId && Array.isArray(source.slides)
-        && source.slides.length <= config.maxDeckSlides && Number.isSafeInteger(source.revision), 'BAD_DECK', '已保存的课件数据不正确。');
+        && source.slides.length <= MAX_PRESENTATION_PAGES && Number.isSafeInteger(source.revision), 'BAD_DECK', '已保存的课件数据不正确。');
       // Revalidate the saved page data before building a preview or offline file.
       requireThat(['default', 'paper', 'board'].includes(source.theme) && source.aspect === '16:9', 'BAD_DECK', '课件主题或尺寸不正确。');
       const assets = new Set(state.assets.filter(asset => asset.status === 'approved').map(asset => asset.id));
@@ -101,9 +109,11 @@ export function createProjects(config, stateOfSession) {
         theme: source.theme, aspect: source.aspect, updatedAt: String(source.updatedAt ?? ''), revision: source.revision,
         slides: source.slides.map(slide => {
           requireThat(isRecord(slide) && Number.isSafeInteger(slide.revision) && slide.revision > 0, 'BAD_SLIDE', '已保存的页面版本不正确。');
-          return { ...validateSlide(slide, { approvedAssets: assets, sketchIds: sketches }), id: validId(slide.id), revision: slide.revision };
+          return { ...validateSlide(slide, { approvedAssets: assets, sketchIds: sketches }), id: validId(slide.id), revision: slide.revision,
+            ...(slide.splitGroup !== undefined && { splitGroup: validId(slide.splitGroup, '拆页组') }) };
         }),
       };
+      requireThat(counts(deck.slides).slideCount <= config.maxDeckSlides, 'BAD_DECK', '已保存的课件页数超出上限。');
     }
     return {
       id, store, files, state, deck, rules: storedRules ?? INITIAL_RULES, session, projection, skillLibrary,
@@ -158,10 +168,6 @@ export function createProjects(config, stateOfSession) {
     ensureReady(project.state.round === null, 'DeepSeek 正在处理本轮意见。请等新版课件。');
   }
 
-  function finalFile(project) {
-    return project.files('decks', project.deck.deckId + '-final.html');
-  }
-
   function allApproved(project) {
     const { deck, state } = project;
     return deck && deck.slides.length && !state.round && !state.ruleChange && !state.pageFixes.length
@@ -189,7 +195,8 @@ export function createProjects(config, stateOfSession) {
   function finalizeIfReady(project) {
     const { deck, state } = project;
     if (!allApproved(project)) return false;
-    project.store.write(finalFile(project), renderDeckHtml(deck, id => readAsset(project, id), 'final'));
+    project.store.write(project.files('output', outputStem(deck.title) + '.html'), renderDeckHtml(deck, id => readAsset(project, id), 'final'));
+    state.finalLocation = 'output';
     state.finalRevision = deck.revision;
     return true;
   }
@@ -213,7 +220,7 @@ export function createProjects(config, stateOfSession) {
       boardRequest: state.boardRequest ?? null,
       research: researchView(state),
       deck: deck && {
-        id: deck.deckId, title: deck.title, revision: deck.revision,
+        id: deck.deckId, title: deck.title, revision: deck.revision, ...counts(deck.slides),
         published: state.publishedRevision === deck.revision,
         slides: deck.slides.map((slide, idx) => ({
           id: slide.id, title: slide.title, number: idx + 1, revision: slide.revision,
@@ -224,7 +231,7 @@ export function createProjects(config, stateOfSession) {
       reviewRound: state.round && { id: state.round.id, pages: state.round.pages },
       ruleChange: state.ruleChange,
       final: deck && state.finalRevision === deck.revision && !state.round && !state.ruleChange && !state.pageFixes.length
-        ? { path: project.store.path(...finalFile(project)), name: deck.deckId + '.html',
+        ? { path: project.store.path(...finalFile(project)), name: outputStem(deck.title) + '.html',
           pptx: allApproved(project) ? exportSummary(deck) : null } : null,
       rulesPath: project.store.path(...project.files('Agent.md')),
       limits: { maxStrokes: config.maxStrokes, maxSketchBytes: config.maxSketchBytes },
@@ -347,7 +354,7 @@ export function createProjects(config, stateOfSession) {
         const scope = request.scope;
         requireThat(scope === undefined || scope === 'unapproved' || scope === 'page', 'BAD_SELECTION', '请选择本轮要修改的页面范围。');
         if (scope !== 'page' && request.deckRevision !== undefined) requireThat(request.deckRevision === deck.revision, 'DECK_CHANGED', '课件已更新，请在新版提交审核。');
-        const ids = distinctIds(request.sketchIds ?? [], '草图编号', config.maxDeckSlides * 2, true);
+        const ids = distinctIds(request.sketchIds ?? [], '草图编号', MAX_PRESENTATION_PAGES * 2, true);
         const note = scope === 'page' ? textField(request.note ?? '', 2000, '本页备注') : textField(request.note ?? '', 2500, '整套课件备注');
         const sketches = ids.map(id => {
           const sketch = state.sketches.find(item => item.id === id);
@@ -376,7 +383,7 @@ export function createProjects(config, stateOfSession) {
       case 'rule-scope': {
         reviewable(project);
         ensureReady(state.ruleChange?.id === request.id, '全局规则有更新。请核对新的修改范围。');
-        const selected = distinctIds(request.pages, '页面编号', config.maxDeckSlides, true);
+        const selected = distinctIds(request.pages, '页面编号', deck.slides.length, true);
         selected.forEach(id => page(project, id));
         state.ruleChange = null;
         if (selected.length) {
@@ -389,7 +396,7 @@ export function createProjects(config, stateOfSession) {
       }
       case 'approve-pages': {
         reviewable(project);
-        ensureReady(Array.isArray(request.pages) && request.pages.length > 0 && request.pages.length <= config.maxDeckSlides, '请先选择审阅通过的页面。');
+        ensureReady(Array.isArray(request.pages) && request.pages.length > 0 && request.pages.length <= deck.slides.length, '请先选择审阅通过的页面。');
         for (const item of request.pages) {
           requireThat(isRecord(item), 'BAD_SELECTION', '页面选择无效。');
           const slide = requirePageRevision(project, item.id, item.revision);
@@ -525,7 +532,7 @@ export function createProjects(config, stateOfSession) {
     ensureReady(!state.pageFixes.length, '请先完成单页修复，再调整全局规则。');
     const impact = args.affectedPages === undefined
       ? deck?.slides.map(slide => slide.id) ?? []
-      : distinctIds(args.affectedPages, '受影响页面', config.maxDeckSlides, true);
+      : distinctIds(args.affectedPages, '受影响页面', deck?.slides.length ?? 0, true);
     impact.forEach(id => page(project, id));
     setRuleFile(project, rules);
     if (state.brief) state.brief.rules = rules;
@@ -579,12 +586,12 @@ export function createProjects(config, stateOfSession) {
     const { state, deck } = project;
     ensureReady(state.brief?.status === 'approved' && state.assets.length
       && !inAssetReview(state), '先完成 SVG 素材审核，再生成初版课件。');
-    if (deck) return { deckId: deck.deckId, path: project.store.path(...project.files('decks', deck.deckId + '.json')), slideCount: deck.slides.length };
+    if (deck) return { deckId: deck.deckId, path: project.store.path(...project.files('decks', deck.deckId + '.json')), ...counts(deck.slides) };
     project.deck = createDeck(args.title, args.theme, args.aspect);
     state.deckId = project.deck.deckId;
     const path = writeDeck(project);
     save(project);
-    return { deckId: state.deckId, path, slideCount: 0 };
+    return { deckId: state.deckId, path, ...counts([]) };
   }
 
   function readPresentationFiles(project, files) {
@@ -610,22 +617,25 @@ export function createProjects(config, stateOfSession) {
     const job = childId && pageJobFor(p.state, childId);
     if (!job) return p;
     p.pageFix = job;
-    const staged = stagedSlides.get(session)?.get(job.childId);
-    if (staged) p.deck.slides[p.deck.slides.indexOf(page(p, job.pageId))] = staged;
+    const prior = requirePageRevision(p, job.pageId, job.pageRevision);
+    p.pageParts = stagedSlides.get(session)?.get(job.childId) ?? [prior];
+    p.deck.slides.splice(p.deck.slides.indexOf(prior), 1, ...p.pageParts);
     return p;
   }
 
   // Merge into the latest deck synchronously so children can finish in any order.
   function settlePageFix(p, job, completed) {
     const staged = stagedSlides.get(p.session);
-    const slide = staged?.get(job.childId);
+    const parts = staged?.get(job.childId);
     staged?.delete(job.childId);
-    if (!completed || !slide) return false;
+    if (!completed || !parts) return false;
     const { state, deck } = p;
     const prior = requirePageRevision(p, job.pageId, job.pageRevision);
     reviewable(p);
     const index = deck.slides.indexOf(prior);
-    const next = { ...deck, slides: deck.slides.with(index, slide), revision: deck.revision + 1 };
+    const next = { ...deck, slides: deck.slides.toSpliced(index, 1, ...parts), revision: deck.revision + 1 };
+    requireThat(next.slides.length <= MAX_PRESENTATION_PAGES, 'DECK_LIMIT', '拆页后实际张数超过上限。');
+    const [slide] = parts;
     const html = draftHtml(p, next);
     writeDeck({ ...p, deck: next });
     try {
@@ -646,30 +656,52 @@ export function createProjects(config, stateOfSession) {
     const { state } = project;
     const deck = getDeck(project, args.deckId);
     const { action, index } = args;
-    const make = (existing, defaultTitle) => {
-      requireThat(isRecord(args.slide), 'BAD_SLIDE', '请提供页面内容。');
-      const { presentationFiles, ...slide } = args.slide;
+    const make = (value, existing, defaultTitle) => {
+      requireThat(isRecord(value), 'BAD_SLIDE', '请提供页面内容。');
+      const { presentationFiles, ...slide } = value;
       if (presentationFiles !== undefined) {
         requireThat(slide.layout === 'html' && slide.presentation === undefined,
           'BAD_HTML', '页面源文件需要用 html 版式，并且只提交一份页面源码。');
         slide.presentation = readPresentationFiles(project, presentationFiles);
       }
-      return validateSlide(slide, {
+      const result = validateSlide(slide, {
         existing, defaultTitle, approvedAssets: approvedAssets(project), sketchIds: new Set(state.sketches.map(item => item.id)),
       });
+      if (existing?.splitGroup) result.splitGroup = existing.splitGroup;
+      return result;
     };
+    const split = args.parts !== undefined;
+    requireThat(!split || ((action === 'add_slide' || action === 'split_slide') && args.slide === undefined),
+      'BAD_SLIDE', '拆页请仅用 parts 依次提交完整页面。');
+    const makeParts = (existing, position) => {
+      const values = args.parts;
+      requireThat(Array.isArray(values) && values.length >= 2, 'BAD_SLIDE', '拆页需在 parts 中提供至少两张完整页面。');
+      requireThat(deck.slides.length + values.length - (existing ? 1 : 0) <= MAX_PRESENTATION_PAGES,
+        'DECK_LIMIT', '拆页后实际张数超过上限。');
+      const splitGroup = existing?.splitGroup ?? newId('group');
+      return values.map((value, i) => {
+        requireThat(isRecord(value) && value.id === undefined, 'BAD_SLIDE', '拆页的编号由系统分配，请省略 parts 中的 id。');
+        // Retain the original identity and notes, but don't reinsert old bullets into a shorter first part.
+        const prior = i === 0 && existing ? { id: existing.id, revision: existing.revision, notes: existing.notes } : undefined;
+        return { ...make(value, prior, '第 ' + (position + i + 1) + ' 页'), splitGroup };
+      });
+    };
+    const revisions = parts => parts.map(({ id, revision }) => ({ slideId: id, pageRevision: revision }));
     const job = project.pageFix;
     if (job) {
-      ensureReady(action === 'update_slide' && args.slideId === job.pageId, '单页修复只能更新分配给你的当前页。');
-      const prior = requirePageRevision(project, job.pageId, args.expectedPageRevision);
+      const index = project.pageParts.findIndex(part => part.id === args.slideId);
+      ensureReady((action === 'update_slide' || action === 'split_slide') && index >= 0, '单页修复只能更新或拆分分配的页面。');
+      const prior = requirePageRevision(project, args.slideId, args.expectedPageRevision);
       ensureReady(job.sketches.every(id => job.seen.includes(id)), '请先调用 ppt_sketch_read 看完本页的实际批注图和草图。');
-      const slide = make(prior);
+      const parts = action === 'split_slide' ? makeParts(prior, deck.slides.indexOf(prior)) : [make(args.slide, prior)];
+      const [slide] = parts;
       if (!stagedSlides.has(project.session)) stagedSlides.set(project.session, new Map());
-      stagedSlides.get(project.session).set(job.childId, slide);
-      return { deckId: deck.deckId, slideId: slide.id, pageRevision: slide.revision, changed: true, staged: true };
+      stagedSlides.get(project.session).set(job.childId, project.pageParts.toSpliced(index, 1, ...parts));
+      return { deckId: deck.deckId, slideId: slide.id, pageRevision: slide.revision, changed: true, staged: true,
+        ...(split && { parts: revisions(parts) }) };
     }
     if (args.expectedRevision !== undefined) requireThat(deck.revision === args.expectedRevision, 'DECK_CHANGED', '课件已更新。请重新读取后再修改。');
-    const needsExisting = action === 'update_slide' || action === 'move_slide' || action === 'delete_slide';
+    const needsExisting = ['update_slide', 'split_slide', 'move_slide', 'delete_slide'].includes(action);
     let existing;
     if (needsExisting) {
       if (args.slideId !== undefined) existing = page(project, args.slideId);
@@ -686,25 +718,36 @@ export function createProjects(config, stateOfSession) {
         ensureReady(sketches.every(item => round.seen.includes(item.id)), '请先调用 ppt_sketch_read 读取本页的实际批注图和草图。');
       }
     }
-    let written;
+    let written, parts;
     switch (action) {
       case 'set_title':
         deck.title = textField(args.title, 120, '课件标题', true);
         break;
       case 'add_slide': {
-        requireThat(deck.slides.length < config.maxDeckSlides, 'DECK_LIMIT', '课件页数已到上限。');
+        requireThat(counts(deck.slides).slideCount < config.maxDeckSlides && deck.slides.length < MAX_PRESENTATION_PAGES,
+          'DECK_LIMIT', '课件页数已到上限。');
         const position = index ?? deck.slides.length;
         requireThat(Number.isInteger(position) && position >= 0 && position <= deck.slides.length, 'BAD_INDEX', '插入位置无效。');
-        const slide = make(undefined, '第 ' + (position + 1) + ' 页');
-        requireThat(!deck.slides.some(item => item.id === slide.id), 'BAD_SLIDE', '页面编号已被使用。');
-        deck.slides.splice(position, 0, slide);
-        round?.pages.push(slide.id);
-        written = slide;
+        parts = split ? makeParts(undefined, position) : [make(args.slide, undefined, '第 ' + (position + 1) + ' 页')];
+        [written] = parts;
+        requireThat(!deck.slides.some(item => item.id === written.id), 'BAD_SLIDE', '页面编号已被使用。');
+        deck.slides.splice(position, 0, ...parts);
+        round?.pages.push(...parts.map(s => s.id));
+        break;
+      }
+      case 'split_slide': {
+        requireThat(existing, 'PAGE_NOT_FOUND', '请指定要拆分的页面。');
+        requirePageRevision(project, existing.id, args.expectedPageRevision);
+        const position = deck.slides.indexOf(existing);
+        parts = makeParts(existing, position);
+        [written] = parts;
+        deck.slides.splice(position, 1, ...parts);
+        round?.pages.push(...parts.slice(1).map(s => s.id));
         break;
       }
       case 'update_slide':
         requireThat(existing, 'PAGE_NOT_FOUND', '请指定要修改的页面。');
-        written = make(existing);
+        written = make(args.slide, existing);
         deck.slides[deck.slides.indexOf(existing)] = written;
         break;
       case 'delete_slide':
@@ -724,9 +767,10 @@ export function createProjects(config, stateOfSession) {
     }
     deck.revision += 1;
     writeDeck(project);
-    if (round && (action === 'add_slide' || action === 'delete_slide')) save(project);
+    if (round && ['add_slide', 'delete_slide', 'split_slide'].includes(action)) save(project);
     return {
-      deckId: deck.deckId, slideCount: deck.slides.length, revision: deck.revision, changed: true,
+      deckId: deck.deckId, ...counts(deck.slides), revision: deck.revision, changed: true,
+      ...(split && { parts: revisions(parts) }),
       ...(written && { slideId: written.id, pageRevision: written.revision }),
     };
   }
@@ -734,7 +778,7 @@ export function createProjects(config, stateOfSession) {
   function toolSlide(project, args) {
     const id = args.slideId ?? project.pageFix?.pageId;
     if (args.deckId !== undefined) getDeck(project, args.deckId);
-    if (project.pageFix) ensureReady(id === project.pageFix.pageId, '本次单页修复只能处理分配的页面。');
+    if (project.pageFix) ensureReady(project.pageParts.some(part => part.id === id), '本次单页修复只能处理分配的页面。');
     else if (project.batchFix) ensureReady(project.state.round?.pages.includes(id), '请在本轮页面范围内操作。');
     return args.expectedPageRevision === undefined ? page(project, id)
       : requirePageRevision(project, id, args.expectedPageRevision);
@@ -787,9 +831,21 @@ export function createProjects(config, stateOfSession) {
       };
     }
     const { slides, ...identity } = deck;
-    const visible = project.pageFix ? slides.filter(s => s.id === project.pageFix.pageId)
+    const visible = project.pageFix ? project.pageParts
       : project.batchFix ? slides.filter(s => project.state.round?.pages.includes(s.id)) : slides;
-    return { ...identity, slideCount: visible.length, slides: visible.map(({ id, title, layout, revision }) => ({ id, title, layout, revision })) };
+    // A split-heavy deck may exceed the tool's 8 KiB envelope even with titles only.
+    let next = args.slideOffset ?? 0;
+    requireThat(Number.isSafeInteger(next) && next >= 0 && next <= visible.length, 'BAD_OFFSET', '课件目录起始位置无效。');
+    const result = { ...identity, ...counts(visible), slides: [] };
+    let bytes = Buffer.byteLength(JSON.stringify(result));
+    for (; next < visible.length; next++) {
+      const { id, title, layout, revision, splitGroup } = visible[next];
+      const row = { id, title, layout, revision, ...(splitGroup && { splitGroup }) };
+      bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (bytes > 8000) return { ...result, truncated: true, nextSlideOffset: next };
+      result.slides.push(row);
+    }
+    return result;
   }
 
   function draftHtml(project, deck) {
@@ -808,7 +864,7 @@ export function createProjects(config, stateOfSession) {
     }
     ensureReady(!state.round || state.round.sketches.every(id => state.round.seen.includes(id)), '请先读取本轮全部实际批注图和草图。');
     if (state.round?.scope === 'unapproved') {
-      const checked = distinctIds(args.checkedPageIds ?? [], '已检查页面编号', config.maxDeckSlides, true);
+      const checked = distinctIds(args.checkedPageIds ?? [], '已检查页面编号', deck.slides.length, true);
       requireThat(checked.every(id => state.round.pages.includes(id)), 'BAD_SELECTION', '已检查页需要在本轮修改范围内。');
       const remaining = deck.slides.filter(({ id, revision }) => state.round.pageRevisions[id] === revision && !checked.includes(id));
       ensureReady(remaining.length === 0, '请先处理本轮的 ' + remaining.map(slide => slide.id).join('、') + '。无需修改的页可放入 checkedPageIds。');
@@ -821,7 +877,7 @@ export function createProjects(config, stateOfSession) {
       state.round = null;
       save(project);
     }
-    return { deckId: deck.deckId, htmlPath, bytes: Buffer.byteLength(html), slideCount: deck.slides.length, renderer: 'local' };
+    return { deckId: deck.deckId, htmlPath, bytes: Buffer.byteLength(html), ...counts(deck.slides), renderer: 'local' };
   }
 
   function status(project, assetOffset = 0) {
@@ -829,7 +885,7 @@ export function createProjects(config, stateOfSession) {
     if (project.pageFix) {
       const { pageId, note, sketches } = project.pageFix;
       return { stage: 'review', deckId: deck.deckId, projectDir: project.directory,
-        reviewRound: { scope: 'page', pages: [pageId], pageRevision: page(project, pageId).revision, note, sketches } };
+        reviewRound: { scope: 'page', pages: project.pageParts.map(part => part.id), pageRevision: page(project, pageId).revision, note, sketches } };
     }
     requireThat(Number.isSafeInteger(assetOffset) && assetOffset >= 0, 'BAD_OFFSET', '素材列表位置无效。');
     const assets = state.assets.slice(assetOffset, assetOffset + 10);
@@ -843,7 +899,7 @@ export function createProjects(config, stateOfSession) {
         ...(clarification && asset.status === 'revise' && { answer: clarification.answer.slice(0, 200) }),
       })),
       nextAssetOffset: assetOffset + assets.length < state.assets.length ? assetOffset + assets.length : null,
-      deckId: deck?.deckId ?? null, slideCount: deck?.slides.length ?? 0,
+      deckId: deck?.deckId ?? null, ...counts(deck?.slides ?? []),
       projectDir: project.directory,
       rulesPath: project.store.path(...project.files('Agent.md')),
       ruleChange: state.ruleChange, reviewRound: state.round && round, boardRequest: state.boardRequest ?? null,

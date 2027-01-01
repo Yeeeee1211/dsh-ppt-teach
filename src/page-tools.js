@@ -13,7 +13,7 @@ export function pageContext(project, slide, { part, offset = 0 }) {
   const context = {
     deckId: deck.deckId, slideId: slide.id, pageRevision: slide.revision,
     pageNumber: deck.slides.indexOf(slide) + 1, title: slide.title, layout: slide.layout,
-    staged: !!pageFix && slide.revision !== pageFix.pageRevision,
+    staged: !!pageFix && (slide.id !== pageFix.pageId || slide.revision !== pageFix.pageRevision),
     review: {
       note: review?.note ?? '',
       sketches: pageFix?.sketches ?? state.sketches

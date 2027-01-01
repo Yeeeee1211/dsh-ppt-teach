@@ -1,5 +1,7 @@
 import { isRecord, requireThat } from '../store.js';
 
+export const MAX_PRESENTATION_PAGES = 100;
+
 const check = (test, message) => requireThat(test, 'BAD_PPTX_PLAN', 'PPTX 互动说明需要修改。' + message);
 
 function fields(record, keys) {

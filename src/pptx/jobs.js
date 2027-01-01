@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newId, PptError, requireThat } from '../store.js';
+import { outputStem } from '../output.js';
 
 const chunkSize = 768 * 1024;
 const digest = data => createHash('sha256').update(data).digest('hex');
@@ -101,10 +102,10 @@ export function createPptxJobs(projects, convert = runConverter) {
       const { buffer, summary } = await convert(source, progress => { job.progress = progress; }, controller.signal);
       if (controller.signal.aborted || jobs.get(session.id) !== job) return;
       const latest = current(session, job);
-      const name = deckId + '-r' + revision + (staticOnly ? '-static-' : '-') + id.slice(-12) + '.pptx';
+      const name = outputStem(source.deck.title) + '-r' + revision + (staticOnly ? '-静态-' : '-') + id.slice(-12) + '.pptx';
       const chunks = [];
       for (let at = 0; at < buffer.length; at += chunkSize) chunks.push(digest(buffer.subarray(at, at + chunkSize)));
-      const file = latest.store.write(latest.files('decks', name), buffer);
+      const file = latest.store.write(latest.files('output', name), buffer);
       Object.assign(job, { status: 'done', file, name, summary, chunks, size: buffer.length });
     }).catch(error => {
       job.status = 'failed';
@@ -125,7 +126,7 @@ export function createPptxJobs(projects, convert = runConverter) {
     requireThat(same && request.id === job.id && job.status === 'done' && Number.isInteger(index)
       && index >= 0 && index < job.chunks.length, 'PPTX_MISSING', '请先导出当前定稿的 PPTX。');
     const project = current(session, job);
-    const bytes = project.store.readChunk(project.files('decks', job.name), job.size, index * chunkSize, chunkSize);
+    const bytes = project.store.readChunk(project.files('output', job.name), job.size, index * chunkSize, chunkSize);
     requireThat(digest(bytes) === job.chunks[index], 'PPTX_CHANGED', '导出文件已被修改。请使用本地文件或重新导出。');
     return { data: bytes.toString('base64') };
   }

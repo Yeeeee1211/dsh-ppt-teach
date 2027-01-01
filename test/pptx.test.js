@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -106,6 +106,7 @@ test('only the exact approved snapshot can be exported, including asset contents
   const job = await finish(jobs, session, req);
   assert.equal(job.status, 'failed');
   assert.match(job.message, /变更/);
+  assert.equal(existsSync(project.store.path(...project.files('output'))), false);
   assert.ok(!readdirSync(project.store.path(...project.files('decks'))).some(name => name.endsWith('.pptx')));
 });
 
@@ -117,6 +118,8 @@ test('retry creates a different file, rejects cross-session and modified chunks,
   const { id } = jobs.start(session, req);
   const job = await finish(jobs, session, req);
   assert.equal(job.count, 2);
+  assert.match(job.name, /^二进制 课堂 & 测试-r\d+-[a-f0-9]{12}\.pptx$/);
+  assert.equal(path.basename(path.dirname(job.file)), 'output');
   const chunk = { ...req, kind: 'pptx-chunk', index: 1, id };
   assert.throws(() => jobs.view({ id: 'other' }, chunk), { code: 'PPTX_MISSING' });
   assert.throws(() => jobs.view(session, { ...chunk, index: -1 }), { code: 'PPTX_MISSING' });
@@ -183,6 +186,7 @@ test('a broken interaction fails with the page identity and leaves HTML availabl
   const still = await finish(jobs, session, req);
   assert.equal(still.status, 'done', still.message);
   assert.equal(still.staticOnly, true);
+  assert.match(still.name, /-静态-[a-f0-9]{12}\.pptx$/);
   assert.equal(still.summary.total, 3);
   assert.equal(still.summary.buttons, 0);
   assert.equal(still.summary.animations, 0);
@@ -258,8 +262,13 @@ test('the real React review dock starts a host command, polls and downloads thro
     const transfer = page.waitForEvent('download');
     await button('下载 PPTX').click();
     const download = await transfer;
-    const saved = readFileSync(project.store.path(...project.files('decks', download.suggestedFilename())));
+    const saved = readFileSync(project.store.path(...project.files('output', download.suggestedFilename())));
     assert.deepEqual(readFileSync(await download.path()), saved);
+    const htmlTransfer = page.waitForEvent('download');
+    await page.getByText('下载定稿 HTML').click();
+    const html = await htmlTransfer;
+    assert.equal(html.suggestedFilename(), '二进制 课堂 & 测试.html');
+    assert.deepEqual(readFileSync(await html.path()), readFileSync(project.store.path(...project.files('output', html.suggestedFilename()))));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

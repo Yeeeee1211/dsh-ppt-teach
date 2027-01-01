@@ -19,14 +19,15 @@ function client({ effects, globals } = {}) {
   };
   const window = { __ModuleLoader__: { load: value => { loader = value; } } };
   runInNewContext(readFileSync(new URL('../client.js', import.meta.url), 'utf8'), { window, AbortController, ...globals });
-  loader.factory(() => react).apply({
+  const plugin = loader.factory(() => react);
+  plugin.apply({
     effect: fn => fn(), locale: { register: (_, value) => { copy = value.zh; } },
     slots: { inject: (_, fn) => fn(), register: (slot, fn) => slots.set(slot.name, fn) },
   });
   const props = view => ({ t: key => copy[key], sessionId: 'lesson', useInput: () => false,
     useProjection: key => key === 'agentPreset' ? 'dsh-ppt' : view });
   return {
-    slots, props,
+    slots, props, inject: plugin.inject,
     tile(element, fields) {
       state = [...fields];
       return element.type(element.props);
@@ -135,6 +136,13 @@ test('the slide rail loads visible HTML pages, shows an image and drops it on a 
   assert.equal(find(tile(element, [true, ready]), image), undefined);
 });
 
+test('review distinguishes teaching pages from approvals of the actual split slides', () => {
+  const slides = [{ id: 'a', number: 1, revision: 1, approved: true }, { id: 'b', number: 2, revision: 1 }];
+  const tree = client().review({ stage: 'review', materials: [], assets: [], deck: { published: true, slideCount: 1, slides } },
+    { note: '', drawings: {} }, {});
+  assert.ok(find(tree, node => node.type === 'span' && node.children.includes('共 1 个教学页 · 1/2 张已通过')));
+});
+
 test('the primary action submits only current slide notes and drawings, preserving other drafts and deck feedback', async () => {
   const { review } = client();
   const drawing = (note, strokes = []) => ({ note, strokes, regions: [] });
@@ -171,4 +179,10 @@ test('the primary action submits only current slide notes and drawings, preservi
   assert.equal(button(render(), '提交整套课件意见（2 页）').props.disabled, true);
   delete data.deck.slides[1].fix;
   assert.equal(button(render(), '提交整套课件意见（2 页）').props.disabled, false);
+});
+
+test('the client injects the associated remote command service by its 0.4 key', () => {
+  const { inject } = client();
+  assert.ok(inject.includes('remote:commands'));
+  assert.ok(!inject.includes('remote.commands'));
 });

@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
         "scenario": "使用场景",
         "style": "风格",
         "design": "设计安排",
-        "count": "预计页数",
+        "count": "预计教学页数（拆页合计一页）",
         "rules": "全局规则",
         "noRules": "暂无全局规则",
         "approveBrief": "确认简报",
@@ -201,6 +201,7 @@ window.__ModuleLoader__.load({
         "sessionBoard": "会话草图",
         "showDraft": "有未提交的意见",
         "doneSlides": "{done}/{total} 页已通过",
+        "doneSplitSlides": "共 {pages} 个教学页 · {done}/{total} 张已通过",
         "researchToggle": "启动搜索子Agent",
         "researchToggleHint": "资料齐后派一个子 Agent 联网查找同主题课件和设计参考。课题和关键词会发给搜索服务。",
         "researchSearching": "联网搜索中…",
@@ -288,7 +289,7 @@ window.__ModuleLoader__.load({
         "scenario": "Classroom use",
         "style": "Style",
         "design": "Design plan",
-        "count": "Estimated slides",
+        "count": "Planned pages (split slides count as one)",
         "rules": "Global rules",
         "noRules": "No global rules yet",
         "approveBrief": "Confirm brief",
@@ -407,6 +408,7 @@ window.__ModuleLoader__.load({
         "sessionBoard": "Conversation sketch",
         "showDraft": "Unsubmitted feedback",
         "doneSlides": "{done}/{total} slides approved",
+        "doneSplitSlides": "{pages} teaching pages · {done}/{total} slides approved",
         "researchToggle": "Research sub-agent",
         "researchToggleHint": "After materials are ready, a sub-agent searches the web for lessons on the same topic and design references. The topic and keywords are sent to the search service.",
         "researchSearching": "Searching the web…",
@@ -1549,7 +1551,8 @@ window.__ModuleLoader__.load({
                   glyph: 'board', 'aria-pressed': mode === 'board', disabled: busy,
                 })),
               h('span', { className: pending.length === 0 ? 'dppt-complete' : 'dppt-muted', title: deck.title },
-                label(t, 'doneSlides', { done: approved.length, total: slides.length }))),
+                label(t, deck.slideCount < slides.length ? 'doneSplitSlides' : 'doneSlides',
+                  { pages: deck.slideCount, done: approved.length, total: slides.length }))),
             page.fix && h('div', { className: 'dppt-row', role: 'status' },
               t('fix_' + page.fix.status), page.fix.more && t('fixMore'),
               page.fix.status === 'failed' && h(React.Fragment, null,
@@ -2304,7 +2307,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'connection', 'remote', 'remote.commands'],
+      inject: ['slots', 'locale', 'connection', 'remote', 'remote:commands'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, copy));
         const readView = async (sessionId, value, signal) => {

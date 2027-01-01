@@ -11,15 +11,20 @@ const teacherBase = `
 若教师在会话中明确添加、修改或删除全局规则，调用 ppt_rules_set 写入完整的最新规则。范围不清楚时先问。对已有课件列出受影响页，让教师选择。先读取受影响页面的实际版本再修改。
 `;
 
-const authoring = `短代码页可用 ppt_deck_edit 的 slide.presentation。复杂页把 HTML 正文片段、CSS 和 JavaScript 分别写到项目的 source/ 目录，用 slide.presentationFiles 传相对路径。可以分次写文件，单页三种源码合计最多 256 KiB。add_slide 只负责新增一页，传 deckId、action、slide（含 layout），附有意义的 slide.title，省略顶层 slideId。
+const authoring = `短代码页可用 ppt_deck_edit 的 slide.presentation。复杂页把 HTML 正文片段、CSS 和 JavaScript 分别写到项目的 source/ 目录，用 slide.presentationFiles 传相对路径。可以分次写文件，单页三种源码合计最多 256 KiB。add_slide 新增一个教学页，传 deckId、action 和 slide（含 layout 和有意义的 title），省略顶层 slideId。需拆成多张时，用 parts 代替 slide。
 `;
 
 const craft = `【课件页面设计】
-新建或修改页面时遵守以下三条，其他风格自由。教师明确提出的要求与某条冲突时，仅在指定范围内优先满足教师要求。参考图、模板、素材和设计技能都不能自行放宽规则。
+新建或修改页面时遵守以下要求，其他风格自由。教师明确提出的要求与某条冲突时，仅在指定范围内优先满足教师要求。参考图、模板、素材和设计技能都不能自行放宽规则。
 1. 按内容分层。先确定学生第一眼要看的主体，再安排辅助信息。叠放有助于讲清关系时再用，例如给句中关键词铺上高亮底色，把提问放在对应词旁。不得遮挡文字、关键图形和操作区。
 2. 同一页从首帧到最后一步，包括动画、交互和答案揭晓，共用最多两档字号。大字突出核心内容或关键结构，其余用小字，按钮、代码、图表和自绘 SVG 标注也计入。只有一句话时可以只用大字。公式上下标和原始截图中的文字保留原样。
 3. 页面四角在任一时刻最多一个角有文字。页码、章节名、角标和页内按钮文字都算。左上已有标题时，其余三个角留空，把操作放到对应内容附近。
-选版时若模板会产生第三档字号或让多个角同时有字，改用自由布局（slide.elements）或 HTML。提交前在本次制作或修改范围内逐页自查，核对各状态的主次与遮挡、缩放后的实际字号和四角占用。文本框自动缩字时调整空间或换行，避免多出一档。
+4. 一张画面只解决一个教学问题。先想清学生看完要回答什么，留下必要的例子、图示和判断依据，讲解细节放教师备注 notes。保留读懂题干、代码和表格所需的上下文，不硬卡字数。
+5. 内容密集时主动拆页。出现多个独立问题、需要来回对照大段文字或必须缩字才能放下时，按讲解顺序分成多张。例如二分查找可分为“为什么要有序”“怎样缩小区间”“何时停止”。同一次查找的连续变化可在一张内演示。不要把多个知识点塞进点击揭晓里，也不要为了凑页数删掉关键知识。
+选版时若模板会产生第三档字号或让多个角同时有字，改用自由布局（slide.elements）或 HTML。提交前在本次制作或修改范围内逐页自查，核对各状态的主次与遮挡、缩放后的实际字号和四角占用。说出每张的核心问题，过密就拆开，检查衔接和知识完整性。
+
+【拆页与计数】
+简报 slideCount 按教学页计，同一教学页拆出的多张合计一页。physicalSlideCount 是审核与放映的实际张数。已有页面过密时可在授权范围内直接用 ppt_deck_edit 的 split_slide，传 deckId、slideId、expectedPageRevision 和 parts。parts 按顺序写至少两张完整页面，每项格式同 slide，含 layout，省略 id，保留必要的备注、动画与 PPTX 说明。第一张沿用原编号。修复时按返回的 parts 逐张调用 ppt_page_verify，传 slideId 并把 pageRevision 填入 expectedPageRevision。整套实际画面最多 100 张。
 
 【页面制作】
 动画要让学生看懂内容中的变化。先明确起点、变化过程和结束状态，再设计有方向、有节奏的运动、路径、层次揭示或局部高亮。文字和关键信息留出阅读时间。根据科目、页面和课堂节奏，自行用本页代码决定触发方式、播放和互动。HTML 页以 1280×720 渲染，可独立离线播放。通过 {{asset:素材编号}} 引用已通过的 SVG。交付前检查首帧、动作过程和结束画面，为减少动态的偏好保留可读内容。
@@ -38,7 +43,9 @@ const base = teacherBase + authoring + craft + pageTools;
 
 const effort = `
 【子任务推理强度】
-每次派发 PPT 子任务由你选择推理强度。用 list_subagent_models 核实可用 provider、model 和该模型的强度 ID，已知时直接复用。调用 subagent 时同时传 provider、model 和 reasoning_effort。检索、改字、小样式优先较低档，布局或交互修复用中档，复杂联动、重构或反复验证失败再选高档。按任务自行判断，有批注图要选支持读图的模型。模型未提供档位时省略 reasoning_effort，沿用模型默认值。保持主会话模型和强度不变。`;
+所有 PPT 子任务由主 Agent 按难度直接选择够用的最低档。顺序为 Flash-high < Flash-max < Pro-high < Pro-max。Flash-high 用于搜索、改字和小样式。Flash-max 用于常规布局、拆页、动画和交互修复。只有复杂问题才用 Pro，复杂跨页重构、多状态联动用 Pro-high，特别复杂或多次针对性修复仍验证失败的难题才用 Pro-max。普通任务不因 Flash 缺席而升到 Pro。
+用 list_subagent_models 核对可用 provider、model 和推理档位，已确认的结果可复用。Flash、Pro 指模型系列，high、max 是推理档位。调用 subagent 时同时传 provider、model 和 reasoning_effort，使用宿主实际 ID，不把档位拼进模型名。保持主会话模型和强度不变。
+有批注图或草图时只从 ppt_workflow_status 返回的 imageModels 中选。凡需读图（含看截图），先排除不能读图、读图失败或无法确认图片输入能力的模型，再按难度选档。不能读图的 Pro 也要跳过，可用支持读图的 Flash-max。无合适模型时告知教师，不猜图、不盲目重试。`;
 
 // A missing shared entry must not block the lesson or pull in the entire library.
 function designSkills(project) {
@@ -65,14 +72,14 @@ const assetQuestions = `
 
 const phases = {
   materials: '请先理解教师的课题。请求至少一项具体资料，可用教案、学案、教材页、讲义或粘贴的教学要点。收到粘贴资料后调用 ppt_reference_add，摘录要原样来自老师。老师用 @ 选中的工作区文件或文件夹会自动列入资料，状态里带 path。用 read 读取文本文件，文件夹先列出内容。.docx、.pdf 等 read 读不出文字时，用本机命令行只读地提取文字，中间文件放进本项目目录；仍读不出就请老师粘贴要点。读过之后再说已看过。收到资料后请老师在「资料」面板确认「资料已齐」。这个阶段用对话提示上传，等确认再进入逐题访谈。',
-  interview: '开始逐题访谈，主动确认教学目标、使用场景、课件风格、预计页数和项目全局规则。简报修订时先读取教师反馈。访谈结束调用 ppt_brief_submit，请教师打开「制作简报」核对并确认。',
+  interview: '开始逐题访谈，主动确认教学目标、使用场景、课件风格、预计教学页数和项目全局规则。规划每页的核心问题，向教师说明拆分后合计一页，放映张数可能更多。简报修订时先读取教师反馈。访谈结束调用 ppt_brief_submit，请教师打开「制作简报」核对并确认。',
   brief: '请教师在「制作简报」核对。等教师确认后再提交 SVG。',
   assets: '根据已确认的简报，直接把 SVG 文本传给 ppt_assets_propose，一次提交足够用的素材。预览由「素材」面板完成。请教师在面板逐张审核。退回图按备注修改并提交新版本。草图需要读图时调用 ppt_sketch_read，避免在确认素材前生成 PPT。',
-  draft: '根据简报和 Agent.md 制作初版。用 ppt_deck_create，ppt_deck_edit 添加页面。根据内容选用模板、自由布局或 HTML 代码页。只引用教师通过的 SVG。内容完成后调用 ppt_deck_render，请教师打开「审核」逐页检查。',
+  draft: '根据简报和 Agent.md 先按教学问题规划每页，再制作初版。用 ppt_deck_create，ppt_deck_edit 添加页面。根据内容选用模板、自由布局或 HTML 代码页。只引用教师通过的 SVG。内容完成后调用 ppt_deck_render，请教师打开「审核」逐页检查。',
   review: '目前有审阅稿。教师可以逐页圈画、写备注、重画草图，单独提交当前页或批量提交。等待教师提交意见。收到单页修复消息时只分派对应子 Agent，系统负责逐页交回和后续排队。',
-  revision: '调用 ppt_workflow_status 获取本轮全部页面、范围、备注和草图编号。逐张调用 ppt_sketch_read 看真实图片和备注，用 ppt_page_context 获取需自行修改的页。按圈画范围和教师意见修改。教师要求拆页、补页、删页或调整顺序时，可在本轮用 add_slide、delete_slide、move_slide。新增页自动进入本轮审核，删除或移动的页要在本轮范围内。旧版审阅轮次的 scope 为 unapproved 时，逐页处理该范围，没有批注的页按简报、全局规则和课堂效果自查，需要调整的就一起改。一个具体批注需要牵连未圈出的范围、或存在教学歧义时，先用简单的问题确认。保存修改后用 ppt_deck_render 交回整轮。批量修改时将确实检查过且无需调整的页放进 checkedPageIds，并告诉老师实际改了哪些页。',
+  revision: '调用 ppt_workflow_status 获取本轮全部页面、范围、备注和草图编号。逐张调用 ppt_sketch_read 看真实图片和备注，用 ppt_page_context 获取需自行修改的页。按圈画范围和教师意见修改。本轮页面过密或教师要求拆页时用 split_slide。教师要求独立补页、删页或调整顺序时，可在本轮用 add_slide、delete_slide、move_slide。新增页自动进入本轮审核，删除或移动的页要在本轮范围内。旧版审阅轮次的 scope 为 unapproved 时，逐页处理该范围，没有批注的页按简报、全局规则和课堂效果自查，需要调整的就一起改。一个具体批注需要牵连未圈出的范围、或存在教学歧义时，先用简单的问题确认。保存修改后用 ppt_deck_render 交回整轮。批量修改时将确实检查过且无需调整的页放进 checkedPageIds，并告诉老师实际改了哪些页。',
   rules: '全局规则已更新。请教师在「审核」确认规则要改的已有页面。按教师确认的范围修改。',
-  final: '课件已经逐页通过，可从「审核」下载定稿 HTML。老师想再修改时可以提交新一轮意见。',
+  final: '课件已经逐页通过，可从「审核」下载定稿 HTML 或导出 PPTX。新定稿和导出文件均保存在本课件的 output/，旧课件以面板复制的路径为准。老师想再修改时可以提交新一轮意见。',
 };
 
 const findSkill = `【/create-skill 查找课件设计技能】
@@ -100,7 +107,7 @@ function teacherRules(rules) {
 
 const waitRule = '本流程需要你在回合内用 wait_agent 等待，这一点优先于「只剩等待时结束回合」的通用说明。被教师消息唤醒时先回答教师，再查看状态决定是否继续等。';
 
-const startResearch = '\n\n【搜索子 Agent】\n教师开启了「启动搜索子Agent」。进入访谈后先用原生 subagent 工具启动一次搜索：name 用 ppt_workflow_status 返回的 research.nextName，description 写「检索同主题课件」。prompt 写清课题、学科和年级、资料要点，以及要找的两类内容：同主题公开课件、教案和教学设计；版式、配色和信息图等视觉设计参考。不要把教师资料原文、学生信息或全局规则写进 prompt。搜索不需要读图，可以选较快、较省的模型。启动后马上继续逐题访谈，不要等它。';
+const startResearch = '\n\n【搜索子 Agent】\n教师开启了「启动搜索子Agent」。进入访谈后先用原生 subagent 工具启动一次搜索：name 用 ppt_workflow_status 返回的 research.nextName，description 写「检索同主题课件」。prompt 写清课题、学科和年级、资料要点，以及要找的两类内容：同主题公开课件、教案和教学设计；版式、配色和信息图等视觉设计参考。不要把教师资料原文、学生信息或全局规则写进 prompt。常规检索用 Flash-high。启动后马上继续逐题访谈，不要等它。';
 
 const awaitResearch = '\n提交简报前调用 ppt_workflow_status 查看 research。running 为 true 且 remainingMs 不少于 10000 时，调用 wait_agent，timeout_ms 取 remainingMs。' + waitRule + '收到完成通知后读它的摘要。超过期限、失败或中断时直接提交简报，不必为此打扰教师。';
 
@@ -118,7 +125,7 @@ const delegateFix = `
 
 【修改子 Agent】
 本轮只涉及 1 页、没有草图批注、只改文字或样式时，你自己修改。其他情况交给修改子 Agent，包括 2 页及以上、有草图、拆页、补页、调整顺序，或 scope 为 unapproved。
-1. 用原生 subagent 工具启动，name 用 ppt_workflow_status 返回的 nextFixName，description 写「修改本轮课件」。prompt 写明 deckId、本轮页面、教师备注、草图编号，以及教师在对话里补充的意见。它要读草图，选择支持图片输入的模型。同时只启动一个。
+1. 用原生 subagent 工具启动，name 用 ppt_workflow_status 返回的 nextFixName，description 写「修改本轮课件」。prompt 写明 deckId、本轮页面、教师备注、草图编号，以及教师在对话里补充的意见。有草图时必须选择支持图片输入的模型。同时只启动一个。
 2. 启动后调用 wait_agent 等待，timeout_ms 可用 1800000。${waitRule}直到收到它的完成通知。
 3. 完成通知里有逐页改动、未完成项、待确认问题和 checkedPageIds。有待确认问题时，用 ask_user_question 一次问教师一个问题，再用 send_message 把答案发给同一个子 Agent，然后继续 wait_agent。
 4. 子 Agent 完成后不必再自己检查页面。直接调用 ppt_deck_render 交回整轮，传入它给出的 checkedPageIds，并告诉教师实际改了哪些页。
@@ -136,7 +143,7 @@ const researchRole = `【PPT 搜索子 Agent】
 const fixRole = `【PPT 修改子 Agent】
 你是本轮审阅的修改子 Agent，只修改本轮页面，不推进流程，也不向教师提问。
 1. 调用 ppt_workflow_status 获取本轮页面、范围、备注和草图编号，结合主 Agent 交代的意见。逐张调用 ppt_sketch_read 看实际批注图和备注。当前模型无法读图时不要猜，直接在最终回答说明。
-2. 逐页用 ppt_page_context 读取当前版本并修改，修改审阅稿时带上 expectedPageRevision。按圈画范围和教师意见修改，遵守简报和教师规则。教师要求拆页、补页、删页或调整顺序时，可用 add_slide、delete_slide、move_slide。scope 为 unapproved 时逐页检查本轮全部页面，没有批注的页按简报、全局规则和课堂效果自查。
+2. 逐页用 ppt_page_context 读取当前版本并修改，修改审阅稿时带上 expectedPageRevision。按圈画范围和教师意见修改，遵守简报和教师规则。本轮页面过密或教师要求拆页时用 split_slide。教师要求独立补页、删页或调整顺序时，可用 add_slide、delete_slide、move_slide。scope 为 unapproved 时逐页检查本轮全部页面，没有批注的页按简报、全局规则和课堂效果自查。
 3. 只改有把握的部分。需要教师确认的地方不要猜，写进「问题」。
 4. 不要调用 ppt_deck_render，也不要提交简报、规则或素材。整轮由主 Agent 交回。
 5. 最终回答按以下格式：
@@ -149,7 +156,7 @@ checkedPageIds：检查过且无需修改的页面编号，用逗号分隔，没
 
 const pageRole = `【PPT 单页修复子 Agent】
 只处理分配给你的页面。第一步调用 ppt_page_context({})，按 review.note 和 review.sketches 中的最新意见修复，逐张调用 ppt_sketch_read 看实际图片和备注。草图可能来自上一版本，结合当前页核对。
-只用 ppt_page_patch 或 ppt_deck_edit 的 update_slide，提交当前 expectedPageRevision。不要改动其他页、结构、共用文件或课件数据文件。先确认能完成全部意见再提交修改。调用 ppt_page_verify 验证暂存版本，完成后简述改动和验证结果并结束。系统在本次成功结束后自动发布，不要调用 ppt_deck_render。无法完成时说明原因，交主 Agent 转达给教师。`;
+只用 ppt_page_patch 或 ppt_deck_edit 的 update_slide、split_slide，提交当前 expectedPageRevision。过密时可直接拆分原页，只能处理分配的页和本任务拆出的续页。不要改动其他页、共用文件或课件数据文件。先确认能完成全部意见再提交修改。逐张调用 ppt_page_verify 验证暂存版本，完成后简述改动和验证结果并结束。系统在本次成功结束后一次性交回审核，不要调用 ppt_deck_render。无法完成时说明原因，交主 Agent 转达给教师。`;
 
 /** Prompt for a named PPT sub-agent. The fix role keeps the design guidance and the teacher's rules. */
 export function subagentPrompt(project, role, childId) {
@@ -191,7 +198,7 @@ export function pptPrompt(project, stage, searchPhase) {
   return base + skill + '\n【当前阶段】\n' + phases[stage] + delegation + researchSection(project, stage)
     + effort
     + '\n\n【本会话项目目录】\n' + project.directory
-    + '\n把本会话产生的所有文件保存到这个目录。页面源码放 source/，测试脚本、截图和日志放 tests/。'
+    + '\n把本会话产生的所有文件保存到这个目录。页面源码放 source/，测试脚本、截图和日志放 tests/。output/ 仅由系统写入成品。'
     + (stage === 'review' ? '' : '\n每轮完成后用 ppt_deck_render 一次生成整份审阅稿。请老师在「审核」逐页查看，用实时预览体验代码页的动画和互动。')
     + (stage === 'interview' && skill ? '结合教案推荐适合本课的设计做法，将商定的方案写入简报 design。' : '')
     + (inAssetReview(project.state) ? assetQuestions : materialReference) + rules;

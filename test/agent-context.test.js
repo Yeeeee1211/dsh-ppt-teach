@@ -8,12 +8,16 @@ import { readSkill } from '../src/skills.js';
 import { registerTools } from '../src/tools.js';
 import { pptProjection } from '../src/projection.js';
 
-test('PPT preset can load without the Office plugin removed from DSH 0.3', () => {
+test('PPT preset can load on DSH 0.4 without the retired Office and workflow rows', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const patch = readFileSync(new URL('../' + pkg.dsh.bundle.patch, import.meta.url), 'utf8');
   assert.ok(patch.includes(pkg.name));
   assert.match(patch, /@deepseek-ai\/dsh-agent-preset/);
   assert.doesNotMatch(patch, /@deepseek-ai\/dsh-tool-office\b/);
+  assert.doesNotMatch(patch, /@deepseek-ai\/dsh-workflow-ptc\b/);
+  assert.doesNotMatch(patch, /@deepseek-ai\/dsh-tool-workflow\b/);
+  assert.doesNotMatch(patch, /workflowEngine\s*:/);
+  assert.equal(pkg.engines?.dsh, '^0.4.0-rc.2');
 });
 
 test('0.2 still gates registered tools by step when there is no composable registry', () => {
